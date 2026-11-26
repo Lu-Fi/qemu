@@ -365,7 +365,8 @@ qtests_riscv32 = \
     'atbm-hera-wdt-test', 'atbm-hera-rtc-test',
     'atbm-hera-gpio-test', 'atbm-hera-smu-test',
     'atbm-hera-efuse-test', 'atbm-hera-spi-test',
-    'atbm-hera-dmac-test', 'atbm-hera-hif-test'] : [])
+    'atbm-hera-dmac-test', 'atbm-hera-hif-test',
+    'atbm-hera-i2c-test'] : [])
 
 qtests_riscv64 = ['riscv-csr-test'] + \
   (unpack_edk2_blobs ? ['bios-tables-test'] : []) + \
