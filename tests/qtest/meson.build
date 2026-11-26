@@ -369,7 +369,7 @@ qtests_nds32 = \
     'atbm-hera-efuse-test', 'atbm-hera-spi-test',
     'atbm-hera-dmac-test', 'atbm-hera-hif-test',
     'atbm-hera-i2c-test', 'atbm-hera-board-test',
-    'atbm-hera-crypto-test'] : [])
+    'atbm-hera-lmac-test', 'atbm-hera-crypto-test'] : [])
 
 qtests_riscv64 = ['riscv-csr-test'] + \
   (unpack_edk2_blobs ? ['bios-tables-test'] : []) + \
