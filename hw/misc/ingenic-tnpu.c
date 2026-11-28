@@ -615,40 +615,42 @@ static void link_access(IngenicTnpuCore *c, const IngenicRiscvMsg *m)
     uint32_t size = le32_to_cpu(m->size);
     uint32_t data = 0;
     uint8_t buf[4];
+    MemTxResult res = MEMTX_OK;
 
     if (size != 1 && size != 2 && size != 4) {
         error_report("ingenic-tnpu: the core sent a %u-byte access", size);
     } else if (le32_to_cpu(m->type) == IRL_READ) {
-        address_space_read(&address_space_memory, addr, attrs, buf, size);
+        res = address_space_read(&address_space_memory, addr, attrs, buf,
+                                 size);
         data = ldm_p(buf, size_memop(size) | MO_LE);
         trace_ingenic_tnpu_core_access("read", addr, size, data);
     } else {
         stm_p(buf, size_memop(size) | MO_LE, le32_to_cpu(m->data));
-        address_space_write(&address_space_memory, addr, attrs, buf, size);
+        res = address_space_write(&address_space_memory, addr, attrs, buf,
+                                  size);
         trace_ingenic_tnpu_core_access("write", addr, size,
                                        le32_to_cpu(m->data));
+    }
+    if (res != MEMTX_OK) {
+        /* a core's store may be posted: nobody waits to hear of it */
+        qemu_log_mask(LOG_GUEST_ERROR, "ingenic-tnpu: core %s of %u bytes at "
+                      "0x%08x failed\n",
+                      le32_to_cpu(m->type) == IRL_READ ? "read" : "write",
+                      size, addr);
     }
     link_send(c, IRL_DATA, 0, 0, data, -1);
 }
 
 static int link_can_read(void *opaque)
 {
-    IngenicTnpuCore *c = opaque;
-
-    return sizeof(c->rx) - c->rx_len;
+    /* many a pass of the main loop: a core posts its stores in bursts */
+    return 64 * sizeof(IngenicRiscvMsg);
 }
 
-static void link_read(void *opaque, const uint8_t *buf, int size)
+static void link_message(IngenicTnpuCore *c)
 {
-    IngenicTnpuCore *c = opaque;
     IngenicTnpuState *s = c->tnpu;
 
-    memcpy((uint8_t *)&c->rx + c->rx_len, buf, size);
-    c->rx_len += size;
-    if (c->rx_len < sizeof(c->rx)) {
-        return;
-    }
-    c->rx_len = 0;
     switch (le32_to_cpu(c->rx.type)) {
     case IRL_HELLO:
         link_hello(c, le32_to_cpu(c->rx.data));
@@ -669,6 +671,24 @@ static void link_read(void *opaque, const uint8_t *buf, int size)
         error_report("ingenic-tnpu: unexpected message %u from the core",
                      le32_to_cpu(c->rx.type));
         break;
+    }
+}
+
+static void link_read(void *opaque, const uint8_t *buf, int size)
+{
+    IngenicTnpuCore *c = opaque;
+
+    while (size > 0) {
+        int n = MIN(size, (int)(sizeof(c->rx) - c->rx_len));
+
+        memcpy((uint8_t *)&c->rx + c->rx_len, buf, n);
+        c->rx_len += n;
+        buf += n;
+        size -= n;
+        if (c->rx_len == sizeof(c->rx)) {
+            c->rx_len = 0;
+            link_message(c);
+        }
     }
 }
 
