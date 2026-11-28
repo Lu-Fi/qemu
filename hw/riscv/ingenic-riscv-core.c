@@ -132,7 +132,17 @@ struct IngenicRiscvCoreState {
     bool connected;
     bool answered;
     uint32_t answer;
+    unsigned posted;            /* stores whose DATA has yet to come */
 };
+
+/*
+ * The TNNA's command ports, which the T32Pro's cores store to by the
+ * hundred thousand a frame: a store is posted, as on the silicon, and the
+ * ports a core reads to wait come after it on the link.
+ */
+#define RV_POSTED_BASE      0x15070000
+#define RV_POSTED_SIZE      0x1000
+#define RV_POSTED_MAX       64
 
 static void link_send(IngenicRiscvCoreState *s, uint32_t type, uint32_t addr,
                       uint32_t size, uint32_t data)
@@ -145,6 +155,24 @@ static void link_send(IngenicRiscvCoreState *s, uint32_t type, uint32_t addr,
     };
 
     qio_channel_write_all(s->ioc, (const char *)&m, sizeof(m), NULL);
+}
+
+
+/*
+ * Every posted store has taken effect on the SoC: its DATA is back. The
+ * core does this as it leaves cpu_exec, BQL not held, which is where a
+ * stop, a reset's queued work and a snapshot find it: none of those can
+ * see a store in flight, and the reader needs no BQL to deliver the DATA.
+ */
+static void core_exec_exit(RISCVCPU *cpu)
+{
+    IngenicRiscvCoreState *s = INGENIC_RISCV_CORE(qdev_get_machine());
+
+    qemu_mutex_lock(&s->lock);
+    while (s->posted && s->connected) {
+        qemu_cond_wait(&s->answer_cond, &s->lock);
+    }
+    qemu_mutex_unlock(&s->lock);
 }
 
 static void core_freeze(IngenicRiscvCoreState *s, CPUState *cs)
@@ -364,8 +392,12 @@ static void *link_reader(void *opaque)
         }
         if (le32_to_cpu(m.type) == IRL_DATA) {
             qemu_mutex_lock(&s->lock);
-            s->answer = le32_to_cpu(m.data);
-            s->answered = true;
+            if (s->posted) {
+                s->posted--;
+            } else {
+                s->answer = le32_to_cpu(m.data);
+                s->answered = true;
+            }
             qemu_cond_signal(&s->answer_cond);
             qemu_mutex_unlock(&s->lock);
             if (fd >= 0) {
@@ -380,6 +412,7 @@ static void *link_reader(void *opaque)
 
     qemu_mutex_lock(&s->lock);
     s->connected = false;
+    s->posted = 0;
     qemu_cond_broadcast(&s->answer_cond);
     qemu_mutex_unlock(&s->lock);
     info_report("ingenic-riscv-core: the SoC has gone");
@@ -419,6 +452,28 @@ static uint32_t link_transact(IngenicRiscvCoreState *s, uint32_t type,
     return answer;
 }
 
+static void link_post(IngenicRiscvCoreState *s, hwaddr addr, unsigned size,
+                      uint32_t data)
+{
+    bool bql = bql_locked();
+
+    if (bql) {
+        bql_unlock();
+    }
+    qemu_mutex_lock(&s->lock);
+    while (s->posted >= RV_POSTED_MAX && s->connected) {
+        qemu_cond_wait(&s->answer_cond, &s->lock);
+    }
+    if (s->connected) {
+        s->posted++;
+        link_send(s, IRL_WRITE, addr, size, data);
+    }
+    qemu_mutex_unlock(&s->lock);
+    if (bql) {
+        bql_lock();
+    }
+}
+
 static uint64_t core_count(IngenicRiscvCoreState *s)
 {
     return s->count +
@@ -445,7 +500,14 @@ static uint64_t soc_read(void *opaque, hwaddr addr, unsigned size)
 static void soc_write(void *opaque, hwaddr addr, uint64_t value,
                       unsigned size)
 {
-    link_transact(opaque, IRL_WRITE, addr, size, value);
+    IngenicRiscvCoreState *s = opaque;
+
+    if (INGENIC_RISCV_CORE_GET_CLASS(s)->tnpu_pro &&
+        addr - RV_POSTED_BASE < RV_POSTED_SIZE) {
+        link_post(s, addr, size, value);
+        return;
+    }
+    link_transact(s, IRL_WRITE, addr, size, value);
 }
 
 static const MemoryRegionOps soc_ops = {
@@ -495,6 +557,7 @@ static void ingenic_riscv_core_init(MachineState *machine)
     if (INGENIC_RISCV_CORE_GET_CLASS(s)->tnpu_pro) {
         s->cpu.wfi_notify = core_wfi;
     }
+    s->cpu.exec_exit_notify = core_exec_exit;
     qdev_realize(DEVICE(cpu), NULL, &error_fatal);
 
     memory_region_init_io(&s->soc, OBJECT(s), &soc_ops, s,

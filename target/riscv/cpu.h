@@ -608,6 +608,8 @@ struct ArchCPU {
 
     /* A machine's hook, called as wfi halts the hart */
     void (*wfi_notify)(RISCVCPU *cpu);
+    /* A machine's hook, called as the hart leaves cpu_exec, BQL not held */
+    void (*exec_exit_notify)(RISCVCPU *cpu);
 };
 
 typedef struct RISCVCSR RISCVCSR;

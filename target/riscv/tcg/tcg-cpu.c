@@ -291,6 +291,15 @@ static void riscv_cpu_exec_enter(CPUState *cs)
 }
 #endif
 
+static void riscv_cpu_exec_exit(CPUState *cs)
+{
+    RISCVCPU *cpu = RISCV_CPU(cs);
+
+    if (cpu->exec_exit_notify) {
+        cpu->exec_exit_notify(cpu);
+    }
+}
+
 const TCGCPUOps riscv_tcg_ops = {
     .mttcg_supported = true,
     .guest_default_memory_order = 0,
@@ -308,6 +317,7 @@ const TCGCPUOps riscv_tcg_ops = {
     .cpu_exec_enter = riscv_cpu_exec_enter,
     .cpu_exec_interrupt = riscv_cpu_exec_interrupt,
     .cpu_exec_reset = cpu_reset,
+    .cpu_exec_exit = riscv_cpu_exec_exit,
     .do_interrupt = riscv_cpu_do_interrupt,
     .do_transaction_failed = riscv_cpu_do_transaction_failed,
     .do_unaligned_access = riscv_cpu_do_unaligned_access,
