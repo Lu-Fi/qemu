@@ -104,6 +104,20 @@ static bool trans_aie_psd(DisasContext *ctx, arg_aie_mem *a)
                        a->imm * (AIE_VLENB / 8), 0);
 }
 
+static bool trans_aie_pfirst(DisasContext *ctx, arg_aie_pfirst *a)
+{
+    TCGv dest;
+
+    if (!ctx->cfg_ptr->ext_xingenicaie) {
+        return false;
+    }
+    dest = dest_gpr(ctx, a->rd);
+    gen_helper_aie_pfirst(dest, tcg_env, tcg_constant_i32(a->ps),
+                          tcg_constant_i32(a->pg));
+    gen_set_gpr(ctx, a->rd, dest);
+    return true;
+}
+
 #define TRANS_AIE(NAME, OP, ESZ)                                           \
 static bool trans_aie_##NAME(DisasContext *ctx, arg_aie_v *a)              \
 {                                                                          \
@@ -120,12 +134,14 @@ TRANS_AIE(subw, AIE_SUB, MO_32)
 TRANS_AIE(mulh, AIE_MUL, MO_16)
 TRANS_AIE(mulw, AIE_MUL, MO_32)
 TRANS_AIE(andb, AIE_AND, MO_8)
+TRANS_AIE(andw, AIE_AND, MO_32)
 TRANS_AIE(orb, AIE_OR, MO_8)
 TRANS_AIE(xorb, AIE_XOR, MO_8)
 TRANS_AIE(maxub, AIE_MAXU, MO_8)
 TRANS_AIE(maxuh, AIE_MAXU, MO_16)
 TRANS_AIE(maxuw, AIE_MAXU, MO_32)
 TRANS_AIE(maxsw, AIE_MAXS, MO_32)
+TRANS_AIE(minub, AIE_MINU, MO_8)
 TRANS_AIE(minuw, AIE_MINU, MO_32)
 TRANS_AIE(minsw, AIE_MINS, MO_32)
 TRANS_AIE(maxu4bi, AIE_MAXU4, MO_8)
@@ -161,6 +177,7 @@ TRANS_AIE(ffsiw, AIE_FFSI, MO_32)
 TRANS_AIE(ffuiw, AIE_FFUI, MO_32)
 TRANS_AIE(ftsiw, AIE_FTSI, MO_32)
 TRANS_AIE(ftuiw, AIE_FTUI, MO_32)
+TRANS_AIE(ftruncsw, AIE_FTRUNC, MO_32)
 TRANS_AIE(extubl, AIE_EXTUL, MO_16)
 TRANS_AIE(extubh, AIE_EXTUH, MO_16)
 TRANS_AIE(extuhl, AIE_EXTUL, MO_32)
@@ -182,6 +199,14 @@ TRANS_AIE(lih, AIE_LI, MO_16)
 TRANS_AIE(liw, AIE_LI, MO_32)
 TRANS_AIE(pcltub, AIE_PCLTU, MO_8)
 TRANS_AIE(pcleub, AIE_PCLEU, MO_8)
+TRANS_AIE(pcneb, AIE_PCNE, MO_8)
+TRANS_AIE(pceqzb, AIE_PCEQZ, MO_8)
+TRANS_AIE(psif, AIE_PSIF, MO_8)
+TRANS_AIE(ceqb, AIE_CEQ, MO_8)
+TRANS_AIE(cltub, AIE_CLTU, MO_8)
+TRANS_AIE(bshli, AIE_BSHL, MO_8)
+TRANS_AIE(bshri, AIE_BSHR, MO_8)
+TRANS_AIE(gshufwb_2, AIE_GSHUFWB, MO_32)
 TRANS_AIE(pand, AIE_PAND, MO_8)
 TRANS_AIE(porn, AIE_PORN, MO_8)
 
