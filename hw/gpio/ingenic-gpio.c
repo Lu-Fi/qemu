@@ -138,11 +138,14 @@ static const IngenicGpioPwmPad ingenic_gpio_pwm_legacy[] = {
  * The T21 and T30 take all 8 timer unit channels onto the PC pads too
  * (their datasheets' function lines, vendor kernels' pwm_gpio tables,
  * T21-1.0.33 soc-t21/common/platform.c:907 and T30-1.0.5 soc-t30/common/
- * platform.c:873); PC8 and PC9 stay from the vendor PWM_PORTC_BIT macros,
- * which the T21 datasheet does not list: unconfirmed on silicon.
+ * platform.c:873). The T21 has no PWM on PC8 and PC9, whose vendor
+ * PWM_PORTC_BIT macros are the T20's: on a T21N with channels 2 and 3 at
+ * 1 Hz, PC11 and PC12 in function 1 toggled (95 and 96 of 200 PIN samples
+ * high) and PC8 and PC9 in function 0 stayed high (200 of 200). The T30's
+ * PC8 and PC9 are not checked on silicon.
  */
 static const IngenicGpioPwmPad ingenic_gpio_pwm_t21[] = {
-    { PB(17), 0, 0 }, { PB(18), 0, 1 }, { PC(8), 0, 2 }, { PC(9), 0, 3 },
+    { PB(17), 0, 0 }, { PB(18), 0, 1 },
     { PC(17), 0, 0 }, { PC(18), 0, 1 },
     { PC(11), 1, 2 }, { PC(12), 1, 3 }, { PC(13), 1, 4 }, { PC(14), 1, 5 },
     { PC(15), 0, 6 }, { PC(16), 1, 7 }, { 0xff }
