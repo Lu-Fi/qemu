@@ -1397,8 +1397,17 @@ static const struct {
 };
 
 /*
- * A CW080 has the T32Pro's cpuid but the T33's ISP (its SDK firmware is
- * the T33's); the SDK U-Boot tells it by a type1 top byte under 0x10
+ * A CW080 has the T32Pro's cpuid but the T33's ISP: the SDK 2.1.0's
+ * libPRJ010-firmware.hex (kernel-5.10.260/arch/mips/xburst/lib/isp/PRJ010)
+ * reads the list triggers at 0x22010 and 0x22014 and calls
+ * tisp_rcfg_t33_write_all_reg (tisp_rcfg_cfg_end_interrupt), where the
+ * PRJ009's firmware (tisp_rcfg.o in libPRJ009-firmware.hex) writes 0x1c010.
+ * The SDK U-Boot tells the part by a soc_version under 0x10 (ddr_innophy.c:
+ * not zero and no high nibble is a PRJ010; SN is 0x01, DDR3, in
+ * ddr_innophy.h's SOC_CONFIG_LIST), the type1 top byte here. The CW080
+ * datasheet lists no Ethernet MAC pins and the SDK's PRJ010.dtsi leaves
+ * its MAC node disabled; whether the block is fused off is unmeasured, so
+ * it stays.
  */
 static bool ingenic_t31_cw080(const T31Variant *v)
 {
