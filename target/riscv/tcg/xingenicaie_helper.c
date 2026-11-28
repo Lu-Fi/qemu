@@ -202,6 +202,49 @@ void HELPER(aie_vop)(CPURISCVState *env, uint32_t desc, uint32_t imm,
             r[i] = k & 0x80 ? 0 : (k & 0x10 ? vd[k & 0xf] : s2[k & 0xf]);
         }
         break;
+    case AIE_CEQ:
+    case AIE_CLTU:
+        /* all ones where true, as GCC's vector comparisons; no predicate */
+        for (int i = 0; i < n; i++) {
+            uint64_t a = vget(s1, esz, i), b = vget(s2, esz, i);
+
+            vset(r, esz, i, (op == AIE_CEQ ? a == b : a < b) ?
+                 UINT64_MAX : 0);
+        }
+        pred = 0xffff;
+        break;
+    case AIE_BSHL:
+    case AIE_BSHR:
+        /*
+         * An unspec in the RTL, so measured: the whole vector moved imm
+         * bytes as a little-endian integer, left toward higher bytes; 16
+         * or more clears it. Ingenic's mergemove_vector, which uses them
+         * with minub, cltub and andb, gives mergemove_c_exact_impl's
+         * scalar result on synthetic images with this direction and with
+         * none when the two are swapped.
+         */
+        for (int i = 0; i < AIE_VLENB; i++) {
+            int j = op == AIE_BSHL ? i - (int)imm : i + (int)imm;
+
+            r[i] = j >= 0 && j < AIE_VLENB ? s2[j] : 0;
+        }
+        break;
+    case AIE_GSHUFWB:
+        /*
+         * Each word of vd takes one byte of vs2 (the table), zero-extended,
+         * which the word of vs1 at its place picks: bits 1:0 the word of the
+         * table and bits 9:8 the byte in that word, as Ingenic's resize
+         * builds its indexes (the bytes of a 0 to 15 offset, with 0xe0 in
+         * the low byte, which is ignored here). Nothing uses imm, always 0
+         * in the vendor's code, or vd as an input, as the compiler's
+         * builtin has it, so neither is modelled.
+         */
+        for (int i = 0; i < n; i++) {
+            uint32_t k = vget(s1, esz, i);
+
+            vset(r, esz, i, s2[4 * (k & 3) + ((k >> 8) & 3)]);
+        }
+        break;
     case AIE_BSEL:
         /* vd's set bits take vs2's, its clear bits vs1's */
         for (int i = 0; i < AIE_VLENB; i++) {
@@ -232,17 +275,20 @@ void HELPER(aie_vop)(CPURISCVState *env, uint32_t desc, uint32_t imm,
             vset(r, esz, i, MIN(vget(s1, esz, i), MAKE_64BIT_MASK(0, imm)));
         }
         break;
-    case AIE_FFSI:
-    case AIE_FFUI:
-    case AIE_FTSI:
-    case AIE_FTUI:
+    case AIE_FFSI ... AIE_FTRUNC:
+        /*
+         * ftruncsw is GCC's fix: toward zero. Out of range saturates and NaN
+         * gives INT32_MAX, softfloat's and RISC-V's conversions; nothing
+         * says what the silicon does, and the vendor's kernels clamp first.
+         */
         for (int i = 0; i < 4; i++) {
             uint32_t v = vget(s1, 2, i);
 
             v = op == AIE_FFSI ? int32_to_float32(v, &fs) :
                 op == AIE_FFUI ? uint32_to_float32(v, &fs) :
                 op == AIE_FTSI ? float32_to_int32(v, &fs) :
-                float32_to_uint32(v, &fs);
+                op == AIE_FTUI ? float32_to_uint32(v, &fs) :
+                float32_to_int32_round_to_zero(v, &fs);
             vset(r, 2, i, v);
         }
         break;
@@ -306,15 +352,32 @@ void HELPER(aie_vop)(CPURISCVState *env, uint32_t desc, uint32_t imm,
         return;
     case AIE_PCLTU:
     case AIE_PCLEU:
+    case AIE_PCNE:
+    case AIE_PCEQZ:
         p = env->aie_pr[vdn] & ~pred;
         for (int i = 0; i < n; i++) {
-            uint64_t a = vget(s1, esz, i), b = vget(s2, esz, i);
+            uint64_t a = vget(s1, esz, i);
+            uint64_t b = op == AIE_PCEQZ ? 0 : vget(s2, esz, i);
+            bool t = op == AIE_PCLTU ? a < b : op == AIE_PCLEU ? a <= b :
+                     op == AIE_PCNE ? a != b : a == b;
 
-            if ((pred & (1u << i)) && (op == AIE_PCLTU ? a < b : a <= b)) {
+            if ((pred & (1u << i)) && t) {
                 p |= 1u << i;
             }
         }
         aie_set_pred(env, vdn, p);
+        return;
+    case AIE_PSIF:
+        /*
+         * Set including first: the predicate's elements up to and with its
+         * first set one (all, if none), as RISC-V's vmsif.m, whose name
+         * and mask handling it shares; Ingenic's strcpy and strncpy store
+         * through it to copy up to and with the NUL. The first set bit
+         * counts among the enabled elements only, and the others keep pd.
+         */
+        p = aie_pred(env, AIE_DESC_VS1(desc)) & pred;
+        p = p ? (2u << ctz32(p)) - 1 : 0xffff;
+        aie_set_pred(env, vdn, (env->aie_pr[vdn] & ~pred) | (p & pred));
         return;
     case AIE_PAND:
     case AIE_PORN:
@@ -327,6 +390,14 @@ void HELPER(aie_vop)(CPURISCVState *env, uint32_t desc, uint32_t imm,
         g_assert_not_reached();
     }
     merge(vd, r, esz, pred);
+}
+
+target_ulong HELPER(aie_pfirst)(CPURISCVState *env, uint32_t ps, uint32_t pg)
+{
+    /* the first enabled element of ps that is set, -1 if none */
+    uint32_t p = aie_pred(env, ps) & aie_pred(env, pg);
+
+    return p ? ctz32(p) : -1;
 }
 
 /*
