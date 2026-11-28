@@ -269,3 +269,85 @@ static const ImageSensorLineTime image_sensor_ov9712_line = {
     .modes = image_sensor_ov9712_line_modes,
     .n = ARRAY_SIZE(image_sensor_ov9712_line_modes),
 };
+
+/*
+ * GC8613A (PRJ010 driver): the 2-lane modes run one pixel clock (HTS x VTS x
+ * FPS = 54 MHz, 1200 x 2250 x 20 and 800 x 2250 x 30 and 800 x 4500 x 15),
+ * the 4-lane one another (632 x 4628 x 30); 0x0114 tells them apart, 0x01
+ * and 0x03. The rate is lines a second at the line length shown
+ */
+static const ImageSensorLineMode image_sensor_gc8613a_line_modes[] = {
+    { IMAGE_SENSOR_PART_NONE, 800, 67500, { 0x01 } },
+    { IMAGE_SENSOR_PART_NONE, 632, 138840, { 0x03 } },
+};
+
+static const ImageSensorLineTime image_sensor_gc8613a_line = {
+    .hts = { 0x342, 0x343 }, .vts = { 0x340, 0x341 },
+    .sig = { 0x114 }, .nsig = 1,
+    .modes = image_sensor_gc8613a_line_modes,
+    .n = ARRAY_SIZE(image_sensor_gc8613a_line_modes),
+};
+
+/*
+ * GC13B0 (PRJ010 driver): one clock a mode, so the line length 0x0342:0x0343
+ * is the signature. Its frame length counts two lines (0x0340:0x0341 is
+ * half of the driver's total_height), so the rates are 2 x VTS x FPS of
+ * gc13b0_set_fps's table: 0x0e00 x 0x0686 x 15, 0x05a0 x 0x063c x 30,
+ * 0x0a50 x 0x06a0 x 20, 0x0430 x 0x06b8 x 30 (4 lanes), 0x09f0 x 0x049b x
+ * 30 (the 1440x1920 mode's 0x0498 is 0.3% under), 0x09e0 x 0x04a0 x 30
+ */
+static const ImageSensorLineMode image_sensor_gc13b0_line_modes[] = {
+    { IMAGE_SENSOR_PART_NONE, 0, 50100, { 0x0e, 0x00 } },
+    { IMAGE_SENSOR_PART_NONE, 0, 95760, { 0x05, 0xa0 } },
+    { IMAGE_SENSOR_PART_NONE, 0, 66880, { 0x0a, 0x50 } },
+    { IMAGE_SENSOR_PART_NONE, 0, 103200, { 0x04, 0x30 } },
+    { IMAGE_SENSOR_PART_NONE, 0, 70740, { 0x09, 0xf0 } },
+    { IMAGE_SENSOR_PART_NONE, 0, 71040, { 0x09, 0xe0 } },
+};
+
+static const ImageSensorLineTime image_sensor_gc13b0_line = {
+    .hts = { 0x342, 0x343 }, .vts = { 0x340, 0x341 }, .vts_mul = 2,
+    .sig = { 0x342, 0x343 }, .nsig = 2,
+    .modes = image_sensor_gc13b0_line_modes,
+    .n = ARRAY_SIZE(image_sensor_gc13b0_line_modes),
+};
+
+/*
+ * IMX681 (PRJ010 driver): the line length 0x0342:0x0343 tells the mode;
+ * the rate is VTS x FPS of imx681_set_fps's sclk (10773 x 2227 x 30, 15266
+ * x 2249 x 21, 15958 x 3141 x 15, 8896 x 2697 x 30, 8700 x 2758 x 30, 9734
+ * x 1216 x 60, 3528 x 1020 x 200). The frame length is 0x033e:0x033f, the
+ * low 16 bits of its three registers
+ */
+static const ImageSensorLineMode image_sensor_imx681_line_modes[] = {
+    { IMAGE_SENSOR_PART_NONE, 0, 66810, { 0x2a, 0x15 } },
+    { IMAGE_SENSOR_PART_NONE, 0, 47229, { 0x3b, 0xa2 } },
+    { IMAGE_SENSOR_PART_NONE, 0, 47115, { 0x3e, 0x56 } },
+    { IMAGE_SENSOR_PART_NONE, 0, 80910, { 0x22, 0xc0 } },
+    { IMAGE_SENSOR_PART_NONE, 0, 82740, { 0x21, 0xfc } },
+    { IMAGE_SENSOR_PART_NONE, 0, 72960, { 0x26, 0x06 } },
+    { IMAGE_SENSOR_PART_NONE, 0, 204000, { 0x0d, 0xc8 } },
+};
+
+static const ImageSensorLineTime image_sensor_imx681_line = {
+    .hts = { 0x342, 0x343 }, .vts = { 0x33e, 0x33f },
+    .sig = { 0x342, 0x343 }, .nsig = 2,
+    .modes = image_sensor_imx681_line_modes,
+    .n = ARRAY_SIZE(image_sensor_imx681_line_modes),
+};
+
+/*
+ * SC431HAI (the PRJ007 to PRJ009 drivers): 0x36eb is 0x0d in the 2560x1440
+ * mode (1400 x 1800 x 25) and 0x0c in the 1280x720 one (1500 x 4200 x 20)
+ */
+static const ImageSensorLineMode image_sensor_sc431hai_line_modes[] = {
+    { IMAGE_SENSOR_PART_NONE, 1400, 45000, { 0x53, 0x23, 0x0d, 0x55, 0x18 } },
+    { IMAGE_SENSOR_PART_NONE, 1500, 84000, { 0x53, 0x23, 0x0c, 0x55, 0x18 } },
+};
+
+static const ImageSensorLineTime image_sensor_sc431hai_line = {
+    .hts = { 0x320c, 0x320d }, .vts = { 0x320e, 0x320f },
+    .sig = { 0x36e9, 0x36ea, 0x36eb, 0x36ec, 0x36ed }, .nsig = 5,
+    .modes = image_sensor_sc431hai_line_modes,
+    .n = ARRAY_SIZE(image_sensor_sc431hai_line_modes),
+};
