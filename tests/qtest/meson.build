@@ -198,7 +198,7 @@ qtests_mipsel = qtests_mips + \
     'ingenic-dphy-test', 'ingenic-csi-test', 'ingenic-busregs-test', 'ingenic-riscv-block-test', \
     'ingenic-nemc-test', 'ingenic-bootrom-test', 'ingenic-a1-vc8000d-test', 'ingenic-a1-xgmac-test',   \
     'ingenic-pwm-test', 'ingenic-pwm-pad-test', 'ingenic-ipu-test', 'ingenic-ddr-test',               \
-    'ingenic-vo-test', 'ingenic-a1-hdmi-test', 'ingenic-a1-vde-test', 'ingenic-tnpu-test', 'ingenic-tnpu-post-test', 'ingenic-tnna-test', 'ingenic-aie-test',          \
+    'ingenic-vo-test', 'ingenic-a1-hdmi-test', 'ingenic-a1-vde-test', 'ingenic-tnpu-test', 'ingenic-tnpu-post-test', 'ingenic-tnna-test', 'ingenic-aie-test', 'ingenic-t32-synth-test',          \
     'ingenic-nna-test', 'ingenic-aip-test', 'ingenic-a1-aip-test', 'ingenic-a1-ipu-test', 'ingenic-a1-jpeg-test', 'ingenic-bscaler-test',
     'ingenic-t41-jpeg-test', 'ingenic-helix-jpeg-pin-test', 'ingenic-t30-jpeg-test', 'ingenic-t32-jpeg-test',
     'ingenic-vpu-tlb-test', 'ingenic-t30-ncu-test', 'ingenic-ldc-test', 'ingenic-ldc-corpus-test', 'ingenic-ldc-online-test', 'ingenic-census-test', 'ingenic-scene-test',
