@@ -76,8 +76,9 @@ static const Pad legacy_pads[] = {
     { PB(17), 0, 0 }, { PB(18), 0, 1 }, { PC(8), 0, 2 }, { PC(9), 0, 3 },
 };
 static const Pad t21_pads[] = {
-    { PB(17), 0, 0 }, { PC(8), 0, 2 }, { PC(17), 0, 0 }, { PC(18), 0, 1 },
-    { PC(11), 1, 2 }, { PC(14), 1, 5 }, { PC(15), 0, 6 }, { PC(16), 1, 7 },
+    { PB(17), 0, 0 }, { PC(17), 0, 0 }, { PC(18), 0, 1 },
+    { PC(11), 1, 2 }, { PC(12), 1, 3 }, { PC(14), 1, 5 },
+    { PC(15), 0, 6 }, { PC(16), 1, 7 },
 };
 static const Pad t30_pads[] = {
     { PB(18), 0, 1 }, { PC(9), 0, 3 }, { PC(11), 1, 0 }, { PC(18), 1, 7 },
@@ -289,6 +290,39 @@ static void test_pads(const void *data)
     qtest_quit(qts);
 }
 
+/* The T21 has no PWM on PC8 and PC9: in function 0 they read their GPIO */
+static void test_t21_no_pc8(void)
+{
+    const Case *c = &cases[2];
+    QTestState *qts = start(c);
+    unsigned pins[] = { PC(8), PC(9) };
+
+    g_assert_cmpstr(c->machine, ==, "ingenic-t21");
+    run(qts, c, 2);
+    run(qts, c, 3);
+    for (unsigned i = 0; i < 2; i++) {
+        int64_t tick = chan_out(qts, c, 2 + i, "period-ns") / PERIOD;
+
+        mux(qts, c, pins[i], 0);
+        for (unsigned k = 0; k < 2 * PERIOD; k++) {
+            g_assert_cmpuint(pin_level(qts, c, pins[i]), ==, 1);
+            qtest_clock_step(qts, tick);
+        }
+        /* what outside holds on the pad shows, not the channel */
+        qtest_qmp_assert_success(qts, "{ 'execute': 'qom-set', 'arguments': "
+                                 "{ 'path': '/machine/soc/gpio', "
+                                 "'property': 'in-pc', 'value': 0 } }");
+        for (unsigned k = 0; k < 2 * PERIOD; k++) {
+            g_assert_cmpuint(pin_level(qts, c, pins[i]), ==, 0);
+            qtest_clock_step(qts, tick);
+        }
+        qtest_qmp_assert_success(qts, "{ 'execute': 'qom-set', 'arguments': "
+                                 "{ 'path': '/machine/soc/gpio', "
+                                 "'property': 'in-pc', 'value': 4294967295 } }");
+    }
+    qtest_quit(qts);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
@@ -299,5 +333,6 @@ int main(int argc, char **argv)
 
         qtest_add_data_func(path, &cases[i], test_pads);
     }
+    qtest_add_func("ingenic-pwm-pad/t21-no-pc8", test_t21_no_pc8);
     return g_test_run();
 }
