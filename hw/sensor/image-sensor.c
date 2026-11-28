@@ -909,6 +909,154 @@ static const ImageSensorExposure image_sensor_imx307_exposure = {
 };
 
 /*
+ * GC8613A: the gain from the registers the drivers' tables write for a
+ * step: the analog pair 0x0614 and 0x0615, the column gain 0x00b8 and
+ * 0x00b9, and in the 4-lane mode's 10-bit table the fine step at 0x0065
+ * too (gc8613a_again_lut and gc8613a_again_lut_10bit of the PRJ010 driver,
+ * gc8613a_set_expo). The two tables agree to a unit of 1024ths where they
+ * share a row; off the tables, the column gain in 1/64ths
+ */
+#include "image-sensor-gc8613a.c.inc"
+
+static uint32_t image_sensor_gc8613a_gain(ImageSensorState *s)
+{
+    uint8_t r614 = s->regs[0x614], r615 = s->regs[0x615];
+    uint8_t b8 = s->regs[0xb8], b9 = s->regs[0xb9], r65 = s->regs[0x65];
+
+    for (int i = 0; i < ARRAY_SIZE(image_sensor_gc8613a_lut10); i++) {
+        const ImageSensorGc8613aRow *r = &image_sensor_gc8613a_lut10[i];
+
+        if (r->r614 == r614 && r->r615 == r615 && r->b8 == b8 &&
+            r->b9 == b9 && r->r65 == r65) {
+            return r->gain;
+        }
+    }
+    for (int i = 0; i < ARRAY_SIZE(image_sensor_gc8613a_lut8); i++) {
+        const ImageSensorGc8613aRow *r = &image_sensor_gc8613a_lut8[i];
+
+        if (r->r614 == r614 && r->r615 == r615 && r->b8 == b8 &&
+            r->b9 == b9) {
+            return r->gain;
+        }
+    }
+    return MAX((b8 * 64 + (b9 & 0x3f)) * 16, 1024);
+}
+
+/*
+ * The lines at 0x0202:0x0203 (gc8613a_set_expo); ref is 45% of the 2250
+ * lines of the driver's first mode, as the others'
+ */
+static const ImageSensorExposure image_sensor_gc8613a_exposure = {
+    .it = { { 0x0202, 0x3f, 8 }, { 0x0203, 0xff, 0 } },
+    .gain = image_sensor_gc8613a_gain,
+    .ref = 1000,
+};
+
+/*
+ * GC13B0: the gain is the register pair 0x0204:0x0205 as it stands, 1x at
+ * 0x0400 and 0x3ff0 the driver's maximum (gc13b0_set_expo, its again table
+ * is that pair). The driver writes the lines halved (it >>= 1), so the
+ * registers count two lines, and so does the model: ref is 45% of the
+ * 1670 counts of the 3840x2880 mode's frame
+ */
+static uint32_t image_sensor_gc13b0_gain(ImageSensorState *s)
+{
+    return MAX(s->regs[0x204] << 8 | s->regs[0x205], 1024);
+}
+
+static const ImageSensorExposure image_sensor_gc13b0_exposure = {
+    .it = { { 0x0202, 0xff, 8 }, { 0x0203, 0xff, 0 } },
+    .gain = image_sensor_gc13b0_gain,
+    .ref = 750,
+};
+
+/*
+ * IMX681: the gain code 0x0204 (bits 1:0) and 0x0205, the table of the
+ * driver's imx681_again_lut by code, the code of the entry at or below it
+ * off the table
+ */
+static uint32_t image_sensor_imx681_gain(ImageSensorState *s)
+{
+    static const struct {
+        uint16_t code, gain;
+    } lut[] = {
+        { 0x000, 1024 }, { 0x023, 1060 }, { 0x045, 1097 }, { 0x065, 1136 },
+        { 0x085, 1176 }, { 0x0a4, 1219 }, { 0x0c1, 1261 }, { 0x0dd, 1305 },
+        { 0x0f8, 1351 }, { 0x113, 1399 }, { 0x12c, 1448 }, { 0x145, 1500 },
+        { 0x15d, 1553 }, { 0x174, 1608 }, { 0x18a, 1664 }, { 0x1a0, 1724 },
+        { 0x1b4, 1783 }, { 0x1c8, 1846 }, { 0x1dc, 1913 }, { 0x1ee, 1978 },
+        { 0x200, 2048 }, { 0x212, 2122 }, { 0x223, 2198 }, { 0x233, 2274 },
+        { 0x243, 2356 }, { 0x252, 2438 }, { 0x261, 2526 }, { 0x26f, 2614 },
+        { 0x27c, 2702 }, { 0x28a, 2803 }, { 0x296, 2896 }, { 0x2a3, 3004 },
+        { 0x2af, 3111 }, { 0x2ba, 3216 }, { 0x2c5, 3328 }, { 0x2d0, 3449 },
+        { 0x2da, 3566 }, { 0x2e4, 3692 }, { 0x2ee, 3826 }, { 0x2f7, 3956 },
+        { 0x300, 4096 }, { 0x309, 4245 }, { 0x312, 4405 }, { 0x31a, 4559 },
+        { 0x322, 4723 }, { 0x329, 4877 }, { 0x331, 5065 }, { 0x338, 5242 },
+        { 0x33e, 5405 }, { 0x345, 5607 }, { 0x34b, 5793 }, { 0x352, 6026 },
+        { 0x358, 6241 }, { 0x35d, 6432 }, { 0x363, 6678 }, { 0x368, 6898 },
+        { 0x36d, 7133 }, { 0x372, 7384 }, { 0x377, 7653 }, { 0x37c, 7943 },
+        { 0x380, 8192 }, { 0x385, 8525 }, { 0x389, 8811 }, { 0x38d, 9118 },
+        { 0x391, 9446 }, { 0x395, 9799 }, { 0x399, 10180 }, { 0x39c, 10485 },
+        { 0x39f, 10810 }, { 0x3a3, 11275 }, { 0x3a6, 11650 }, { 0x3a9, 12052 },
+        { 0x3ac, 12483 }, { 0x3af, 12945 }, { 0x3b2, 13443 }, { 0x3b4, 13797 },
+        { 0x3b7, 14364 }, { 0x3b9, 14768 }, { 0x3bc, 15420 }, { 0x3be, 15887 },
+        { 0x3c0, 16384 },
+    };
+    unsigned code = (s->regs[0x204] & 3) << 8 | s->regs[0x205], g = 1024;
+
+    for (int i = 0; i < ARRAY_SIZE(lut) && lut[i].code <= code; i++) {
+        g = lut[i].gain;
+    }
+    return g;
+}
+
+/*
+ * The lines in 17 bits at 0x0229:0x022a:0x022b, held by the group hold
+ * 0x0104 as the driver writes it (1 before the registers, 0 after);
+ * ref is 45% of the 2227 lines of the 3840x2160 mode
+ */
+static const ImageSensorExposure image_sensor_imx681_exposure = {
+    .hold = IMAGE_SENSOR_HOLD_GROUP, .hold_reg = 0x0104, .hold_open = 0x01,
+    .hold_close = 0x00,
+    .it = { { 0x0229, 0x01, 16 }, { 0x022a, 0xff, 8 }, { 0x022b, 0xff, 0 } },
+    .gain = image_sensor_imx681_gain,
+    .ref = 1000,
+};
+
+/*
+ * SC431HAI (the PRJ007 to PRJ009 drivers): the coarse code at 0x3e08 (0x00,
+ * then 0x80 1.54x, doubling at 0x81, 0x83, 0x87 and 0x8f) times the fine
+ * gain at 0x3e09 over 0x20, which is its sc431hai_again_lut; the driver
+ * doubles the lines it is given as the SC401AI's does, and writes no
+ * group hold
+ */
+static uint32_t image_sensor_sc431hai_gain(ImageSensorState *s)
+{
+    static const struct {
+        uint8_t reg;
+        uint16_t gain;
+    } coarse[] = {
+        { 0x00, 1024 }, { 0x80, 1577 }, { 0x81, 3154 }, { 0x83, 6308 },
+        { 0x87, 12616 }, { 0x8f, 25231 },
+    };
+    uint32_t g = 1024;
+
+    for (int i = 0; i < ARRAY_SIZE(coarse); i++) {
+        if (coarse[i].reg == s->regs[0x3e08]) {
+            g = coarse[i].gain;
+        }
+    }
+    return (uint64_t)g * MAX(s->regs[0x3e09], 0x20) / 0x20;
+}
+
+static const ImageSensorExposure image_sensor_sc431hai_exposure = {
+    .it = { { 0x3e00, 0x0f, 16 }, { 0x3e01, 0xff, 8 }, { 0x3e02, 0xf0, 0 } },
+    .frac_bits = 5,
+    .gain = image_sensor_sc431hai_gain,
+    .ref = 810,
+};
+
+/*
  * A two-exposure (DOL) WDR mode: on while @mode reads @on, which a write
  * of @reset_val to @reset (the part's soft reset) clears; each exposure's
  * integration time in lines, (high & 0x3f) << 8 | low
@@ -964,6 +1112,7 @@ typedef struct ImageSensorLineMode {
 typedef struct ImageSensorLineTime {
     uint16_t hts[2];            /* the line length's registers, high first */
     uint16_t vts[2];            /* the frame length's, 0: not modelled */
+    uint8_t vts_mul;            /* lines to a count of it, 0: 1 */
     /*
      * A write of via[i][1] lands in the register that via[i][0] holds, for
      * a part whose driver writes the frame length through an index and a
@@ -1340,6 +1489,41 @@ static const ImageSensorModel image_sensor_models[] = {
       .bayer = IMAGE_SENSOR_BGGR },
     { "sc835hai", 0x30, 2, 0,     { { 0x3107, 0xc1 }, { 0x3108, 0x70 } },
       0x0100, 0x01,
+      .bayer = IMAGE_SENSOR_BGGR },
+    /*
+     * The CW080's sensors, from the SDK 2.1.0 PRJ010 drivers' tables. The
+     * first mode of each is the unwritten default; none has an AWB table
+     * of its own (no tuning file for the part in the SDK), the ISP's
+     * default stands.
+     */
+    /* 0x03f0, 0x03f1, 0x03f2 = 0x86, 0x13, 0x23; SRGGB10 in every mode */
+    { "gc8613a", 0x31, 2, 0,     { { 0x03f0, 0x86 }, { 0x03f1, 0x13 },
+                                   { 0x03f2, 0x23 } },
+      0x0100, 0x01,
+      .exposure = &image_sensor_gc8613a_exposure,
+      .lines = 2250, .lines_fps = 20,
+      .line_time = &image_sensor_gc8613a_line,
+      .bayer = IMAGE_SENSOR_RGGB },
+    /* 0x4a in the driver (cbus_device); SGBRG10 */
+    { "gc13b0",  0x4a, 2, 0,     { { 0x03f0, 0x13 }, { 0x03f1, 0xb0 } },
+      0x0100, 0x01,
+      .exposure = &image_sensor_gc13b0_exposure,
+      .lines = 3340, .lines_fps = 15,
+      .line_time = &image_sensor_gc13b0_line,
+      .bayer = IMAGE_SENSOR_GBRG },
+    /* 0x10 is the 0x20 of the driver's header, as Sony writes it */
+    { "imx681",  0x10, 2, 0,     { { 0x0016, 0x06 }, { 0x0017, 0x81 } },
+      0x0100, 0x01,
+      .exposure = &image_sensor_imx681_exposure,
+      .lines = 2227, .lines_fps = 30,
+      .line_time = &image_sensor_imx681_line,
+      .bayer = IMAGE_SENSOR_RGGB },
+    /* 0x3107, 0x3108 = 0xcd, 0x6b of the PRJ009 driver; SBGGR10 */
+    { "sc431hai", 0x30, 2, 0,    { { 0x3107, 0xcd }, { 0x3108, 0x6b } },
+      0x0100, 0x01,
+      .exposure = &image_sensor_sc431hai_exposure,
+      .lines = 1800, .lines_fps = 25,
+      .line_time = &image_sensor_sc431hai_line,
       .bayer = IMAGE_SENSOR_BGGR },
 };
 
@@ -1810,7 +1994,8 @@ int64_t image_sensor_frame_ns(ImageSensorState *s, ImageSensorRawPart part)
     if (!lt || !lt->vts[0]) {
         return ns;
     }
-    vts = s->regs[lt->vts[0]] << 8 | s->regs[lt->vts[1]];
+    vts = (s->regs[lt->vts[0]] << 8 | s->regs[lt->vts[1]]) *
+          (lt->vts_mul ?: 1);
     image_sensor_line_time_rate(s, part, &rate);
     if (!vts || !rate) {
         return ns;
