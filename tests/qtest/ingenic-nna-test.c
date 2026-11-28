@@ -1033,6 +1033,76 @@ static void test_engine_f_slices_4bit(void)
 }
 
 /*
+ * F lines written in one feature width and read in the other: 8 lines of
+ * hashed bytes from line 0 (0x37 = 0x20, rows 0x10 pixels apart), then a
+ * one-tap MAC over one plane with identity weights, so each sum is the
+ * feature the MAC read. The RAM keeps 2-bit slices of each pixel's
+ * channels: 8-bit data read as 4-bit give each channel's low 4 bits, 4-bit
+ * data read as 8-bit each channel's 4 bits. The CRCs are a T41NQ's for the
+ * same stream (f4probe pack, run after clearing F RAM).
+ */
+static void nn_cross_width(unsigned wbits, uint32_t crc)
+{
+    static const uint16_t regs[][2] = {
+        { 0x28, 2 }, { 0x46, 0 }, { 0x29, 0 }, { 0x2b, 0 }, { 0x44, 3 },
+        { 0x45, 2 }, { 0x3a, 0 }, { 0x37, 0x20 }, { 0x39, 0x10 },
+        { 0x3e, 1 }, { 0x3c, 0 }, { 0x58, 0 }, { 0x59, 0x0801 },
+        { 0x5a, 1 },
+    };
+    static const uint8_t quarter[4] = { 0x00, 0x02, 0x04, 0x07 };
+    g_autofree NnProg *g = g_new0(NnProg, 1);
+    uint8_t w[256], line[128];
+
+    add(g, NN_CMD, 0);
+    for (unsigned i = 0; i < ARRAY_SIZE(regs); i++) {
+        add_word(g, NN_RWR, regs[i][0], regs[i][1]);
+    }
+    add_word(g, NN_RWR, 0x3b, wbits == 8 ? 0x33 : 0x31);
+    add_word(g, NN_RWR, 0x55, wbits == 8 ? 2 : 1);
+    add(g, NN_CMD, 0x60);
+    add_word(g, NN_RWR, 0x50, 0);
+    add_word(g, NN_RWR, 0x5c, 0);
+    for (unsigned k = 0; k < 4; k++) {
+        memset(w, 0, sizeof(w));
+        for (unsigned c = 0; c < 32 && !k; c++) {
+            w[c * 8 + c / 4] = 1 << (2 * (c % 4));
+        }
+        for (int q = 0; q < 4; q++) {
+            memcpy(add(g, NN_DWR, quarter[q])->data, &w[64 * q], 64);
+        }
+    }
+    for (unsigned l = 0; l < 8; l++) {
+        for (unsigned i = 0; i < 128; i++) {
+            line[i] = (uint32_t)(l * 128 + i + 1) * 2654435761u >> 24;
+        }
+        memcpy(add(g, NN_DWR, 0x20)->data, line, 64);
+        if (wbits == 8) {
+            memcpy(add(g, NN_DWR, 0x20)->data, line + 64, 64);
+        }
+    }
+    add_word(g, NN_RWR, 0x3b, wbits == 8 ? 0x31 : 0x33);
+    add_word(g, NN_RWR, 0x55, wbits == 8 ? 1 : 2);
+    add_word(g, NN_RWR, 0x30, 0);
+    add_word(g, NN_RWR, 0x31, 0);
+    add_word(g, NN_MAC, 1, 0);
+    add(g, NN_CMD, 0x83);
+    for (unsigned i = 0; i < 16; i++) {
+        add(g, NN_DRD, i);
+    }
+    nn_run(g, 1024, crc);
+}
+
+static void test_engine_f_8w4r(void)
+{
+    nn_cross_width(8, 0x44109737);
+}
+
+static void test_engine_f_4w8r(void)
+{
+    nn_cross_width(4, 0x35f47e8b);
+}
+
+/*
  * A T41NQ's W RAM holds 288 entries (72 KiB) and a write past them wraps
  * to entry 0. 73 groups of 4 entries are written in turn: group g puts
  * (g % 100) + 1 on oc 0 and g / 100 + 1 on oc 1 for input channel 0 (8-bit,
@@ -1272,6 +1342,8 @@ int main(int argc, char **argv)
     qtest_add_func("ingenic/nna/engine/f-slices", test_engine_f_slices);
     qtest_add_func("ingenic/nna/engine/f-slices-4bit",
                    test_engine_f_slices_4bit);
+    qtest_add_func("ingenic/nna/engine/f-8w4r", test_engine_f_8w4r);
+    qtest_add_func("ingenic/nna/engine/f-4w8r", test_engine_f_4w8r);
     qtest_add_func("ingenic/nna/engine/w-wrap", test_engine_w_wrap);
     qtest_add_func("ingenic/nna/engine/f-pairs", test_engine_f_pairs);
     qtest_add_func("ingenic/nna/engine/f-line-keeps-program",

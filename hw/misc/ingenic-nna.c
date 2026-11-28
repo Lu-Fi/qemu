@@ -42,12 +42,12 @@
  *   NNDWR 0x20/0x21 write F through ports 0 and 1 into 1024 lines of 128
  *     bytes: one slot of a port's WFCW program (T32 words: count, step) per
  *     row of 4 pixels, its line from FR_WADDR (0x50, +0x51 for port 1).
- *     The RAM keeps 2-bit slices, ifbit / 2 to a feature: slice k goes
- *     0x37 / 4 * k lines on, over what was there, and a read sums them
- *     back (a T41NQ's for 8-bit data, at plane strides 0x10, 0x20 and
- *     0x40; for 4-bit data inferred: the sample's 4-bit layers put their
- *     planes 0x37 / 2 lines apart, which four slices would overwrite and
- *     two do not, and the chip runs them exactly). Writing 0x50 or
+ *     The RAM keeps 2-bit slices of each pixel's channels, ifbit / 2 to
+ *     a feature: slice k goes 0x37 / 4 * k lines on, over what was there,
+ *     and a read gathers back as many as its own width takes (a T41NQ's:
+ *     8-bit at plane strides 0x10, 0x20 and 0x40, 4-bit with overlapping
+ *     slices, and lines written in one width read in the other). Writing
+ *     0x50 or
  *     0x51 moves the line only: the program's position carries on. With
  *     bit 0 of 0x5b (venus: stride - 1) the slots go in pairs, on lines L
  *     and L + 1, and the program steps once a pair (a T41NQ's, on loops,
@@ -260,11 +260,14 @@ static void nn_slots(IngenicNnaState *s)
 }
 
 /*
- * The F RAM keeps 2-bit slices: a feature of ifbit bits is ifbit / 2 of
- * them, slice k going to the line 0x37 / 4 * k further on, over whatever
- * was there, and a read gathers the slices back. A byte holds 8 / ifbit
- * features; its slice k is bits 2k and 2k + 1 of each, packed from bit 0.
- * That packing is a choice: with 4-bit data alone no read can tell.
+ * The F RAM keeps 2-bit slices of each channel of each pixel: a line holds
+ * 4 pixels x 32 channels, and a feature of ifbit bits keeps ifbit / 2
+ * slices, slice k going to the line 0x37 / 4 * k further on, over whatever
+ * was there. A read gathers the slices its own width asks for, so 8-bit
+ * data read as 4-bit gives the low 4 bits of each channel, and 4-bit data
+ * read as 8-bit the 4 bits with whatever the upper slices' lines hold (a
+ * T41NQ's, both ways). A write's bytes are pixels of vec (8 << 0x55) bytes,
+ * a byte 8 / ifbit channels from bit 0; the T40 keeps 8 bits, 32 a pixel.
  */
 static unsigned nn_fbits(IngenicNnaState *s)
 {
@@ -273,40 +276,38 @@ static unsigned nn_fbits(IngenicNnaState *s)
     return bits == 2 || bits == 4 ? bits : 8;
 }
 
-static void nn_fset(IngenicNnaState *s, uint32_t o, uint8_t v)
+static uint8_t *nn_fcell(IngenicNnaState *s, int64_t line, unsigned slice,
+                         unsigned px, unsigned ch)
 {
-    unsigned d = s->reg[0x37] / 4, line = o / NN_LINE % NN_LINES;
-    unsigned bits = nn_fbits(s);
-
-    for (unsigned k = 0; k < bits / 2; k++) {
-        uint8_t sl = 0;
-
-        for (unsigned j = 0; j < 8 / bits; j++) {
-            sl |= (v >> (j * bits + 2 * k) & 3) << (2 * j);
-        }
-        s->fram[((line + k * d) % NN_LINES) * NN_LINE + o % NN_LINE] = sl;
+    line = (line + slice * (s->reg[0x37] / 4)) % NN_LINES;
+    if (line < 0) {
+        line += NN_LINES;
     }
+    return &s->fram[line * NN_LINE + px * 32 + ch];
 }
 
-static uint8_t nn_fget(IngenicNnaState *s, int64_t o)
+/* 64 bytes at byte o of the F RAM's lines (128 bytes each) */
+static void nn_fput(IngenicNnaState *s, uint32_t o, const uint8_t *data)
 {
-    unsigned d = s->reg[0x37] / 4, line, col, bits = nn_fbits(s);
-    uint8_t v = 0;
+    unsigned bits = nn_fbits(s), per = 8 / bits;
+    unsigned vec = s->t40 ? 32 : nn_vec(s);
+    uint32_t line = o / NN_LINE;
 
-    o %= INGENIC_NNA_FRAM;
-    if (o < 0) {
-        o += INGENIC_NNA_FRAM;
-    }
-    line = o / NN_LINE;
-    col = o % NN_LINE;
-    for (unsigned k = 0; k < bits / 2; k++) {
-        uint8_t sl = s->fram[((line + k * d) % NN_LINES) * NN_LINE + col];
+    for (unsigned i = 0; i < 64; i++) {
+        unsigned b = o % NN_LINE + i, px = b / vec;
 
-        for (unsigned j = 0; j < 8 / bits; j++) {
-            v |= (sl >> (2 * j) & 3) << (j * bits + 2 * k);
+        for (unsigned j = 0; j < per; j++) {
+            unsigned ch = b % vec * per + j;
+            unsigned v = data[i] >> (j * bits) & ((1 << bits) - 1);
+
+            if (px >= 4 || ch >= 32) {
+                continue;
+            }
+            for (unsigned k = 0; k < bits / 2; k++) {
+                *nn_fcell(s, line, k, px, ch) = v >> (2 * k) & 3;
+            }
         }
     }
-    return v;
 }
 
 static void nn_fwrite(IngenicNnaState *s, unsigned p, const uint8_t *data)
@@ -326,9 +327,7 @@ static void nn_fwrite(IngenicNnaState *s, unsigned p, const uint8_t *data)
                       "no WFCW program (0x5a = 0); silicon's lines are not "
                       "modelled\n", p);
     }
-    for (unsigned i = 0; i < 64; i++) {
-        nn_fset(s, o + i, data[i]);
-    }
+    nn_fput(s, o, data);
     if (++s->port_half[p] * 64 < slot) {
         return;
     }
@@ -354,18 +353,16 @@ static void nn_fwrite(IngenicNnaState *s, unsigned p, const uint8_t *data)
              s->port_slot[p] % n);
 }
 
-/* the 32 input channels of pixel address px */
+/* the 32 input channels of pixel address px: 4 pixels to a line */
 static void nn_fpixel(IngenicNnaState *s, int64_t px, int f[32])
 {
-    unsigned nb = nn_vec(s), bits = s->t40 ? 8 : nn_ifbit(s);
-    int64_t o = (px >> 2) * NN_LINE + (px & 3) * nb;
-    uint8_t b[64];
+    unsigned bits = nn_fbits(s);
 
-    for (unsigned i = 0; i < (s->t40 ? 32 : nb); i++) {
-        b[i] = nn_fget(s, o + i);
-    }
-    for (unsigned i = 0; i < 32; i++) {
-        f[i] = bits == 8 ? b[i] : b[i / 2] >> (4 * (i & 1)) & 0xf;
+    for (unsigned ch = 0; ch < 32; ch++) {
+        f[ch] = 0;
+        for (unsigned k = 0; k < bits / 2; k++) {
+            f[ch] |= *nn_fcell(s, px >> 2, k, px & 3, ch) << (2 * k);
+        }
     }
 }
 
@@ -718,11 +715,7 @@ static void nn_rwr(IngenicNnaState *s, unsigned r, uint32_t v)
 static void nn_fwrite_t40(IngenicNnaState *s, unsigned imm,
                           const uint8_t *data)
 {
-    uint32_t o = s->fline * NN_LINE + (imm & 8 ? 64 : 0);
-
-    for (unsigned i = 0; i < 64; i++) {
-        nn_fset(s, o + i, data[i]);
-    }
+    nn_fput(s, s->fline * NN_LINE + (imm & 8 ? 64 : 0), data);
     if (imm & 8) {
         s->fline = (s->fline + sextract32(s->reg[0x50 + (imm & 3)], 0, 10)) %
                    NN_LINES;
