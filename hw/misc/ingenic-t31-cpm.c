@@ -156,24 +156,21 @@ static void ingenic_t31_cpm_latch(IngenicT31CpmState *s, hwaddr cdr,
 static uint64_t ingenic_t31_cpm_src_hz(IngenicT31CpmState *s, uint32_t v);
 
 /*
- * Whether the CIM divider's clock runs: not stopped and, where the part's
- * CIMCDR is measured (cim-pll-check), its source PLL on. A divider left with
- * CE set still gives the sensor its MCLK, as the vendor loader and U-Boot
- * leave it (CIMCDR 0xa0000031): a T31X's sensor answers I2C with CE set.
- * STOP is a gate, written without CE by the vendor and Linux clock drivers,
- * so it acts at once rather than through the latch.
+ * Whether the CIM divider's clock runs. Where the part's CIMCDR is measured
+ * (cim-pll-check) that is its source PLL on, and nothing else: a T31X's
+ * sensor answers I2C with CE or STOP set, as the vendor loader and U-Boot
+ * leave CIMCDR (0xa0000031). Elsewhere STOP, a gate written without CE by
+ * the vendor and Linux clock drivers, acts at once rather than through the
+ * latch.
  */
 static bool ingenic_t31_cpm_mclk_running(IngenicT31CpmState *s)
 {
     uint32_t v = ingenic_t31_cpm_cdr(s, CPM_CIMCDR);
 
-    if (s->regs[REG_INDEX(CPM_CIMCDR)] & CGU_STOP) {
-        return false;
+    if (s->cim_pll_check) {
+        return ingenic_t31_cpm_src_hz(s, v);
     }
-    if (!s->cim_pll_check) {
-        return true;
-    }
-    return ingenic_t31_cpm_src_hz(s, v);
+    return !(s->regs[REG_INDEX(CPM_CIMCDR)] & CGU_STOP);
 }
 
 /* The CIM's clock, the sensor's MCLK, and the T23's IVDC's, the VPU's */
