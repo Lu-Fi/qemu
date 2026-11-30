@@ -2,9 +2,10 @@
  * QTest testcase for the sensor's MCLK
  *
  * On a T31X MCLK reaches the sensor from PA15 on pin function 1 only
- * (function 0 reads constant low), and a CIM divider left with CE set does
- * not run until CE is written back to 0. The image sensor answers on I2C
- * while MCLK reaches it and its reset pin is not held, and not otherwise.
+ * (function 0 reads constant low), from a CIM divider that is not stopped,
+ * with CE set or clear, and whose source PLL is on. The image sensor answers
+ * on I2C while MCLK reaches it and its reset pin is not held, and not
+ * otherwise.
  *
  * Copyright (C) 2026 Alfonso Gamboa <gtxent@gmail.com>
  *
@@ -116,7 +117,7 @@ static void test_ce_left_set(void)
     pin_func(qts, 15, 1);
     qtest_writel(qts, CIMCDR, VPLL_DIV | CE);
     g_assert_cmphex(qtest_readl(qts, CIMCDR) & CE, ==, CE);
-    g_assert_false(acks(qts));
+    g_assert_true(acks(qts));
     qtest_writel(qts, CIMCDR, VPLL_DIV);
     g_assert_true(acks(qts));
     qtest_quit(qts);
