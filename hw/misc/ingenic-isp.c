@@ -600,6 +600,7 @@ typedef struct IngenicIspStats {
     bool tagged;                    /* T31: AE counts the frames' tags */
     bool t31;                       /* T31: its ADR, defog and AF blocks */
     bool t41;                       /* T41: its AF, GSM, LCE, ADR, defog */
+    bool t33_defog;                 /* T33 / T32 Pro: defog sums, bit 10 */
                                     /* and TMO blocks */
 } IngenicIspStats;
 
@@ -652,7 +653,7 @@ static const IngenicIspStats ingenic_t33_isp_stats = {
     .ae_en = 0x17010, .awb_en = 0x16010,
     .ae_zone = 0x17044, .awb_zone = 0x160f4,
     .int_ae_zones = BIT(4), .int_ae_hist = BIT(5), .int_awb = BIT(3),
-    .flat = true,
+    .flat = true, .t33_defog = true,
 };
 
 /*
@@ -9597,6 +9598,73 @@ static void isp_stats_ae_awb(IngenicIspState *s, ImageSensorState *sensor,
     isp_stats_grid_free(&gw);
 }
 
+/*
+ * The T33's and T32 Pro's defog statistics, as their tx-isp firmware reads
+ * them (tisp_defog_interrupt_static on 0x30028 bit 10, tisp_defog_get_data;
+ * firmware only, no board of either on the bench): the T41's 10 x 18 zones
+ * of three 21-bit R, G, B sums in 8 bytes after a two-word head, in the
+ * next of the buffers 0xa210..0xa21c, 0xa230 the one filled, which the
+ * driver looks up among its four; 0xa040 the zones' height (bits 23:16) and
+ * width (7:0). 0xa20c is taken for the buffers' number less one and 0xa208
+ * for the sums' shift, as the T41's 0xc28c and 0xc284 are (assumed: the
+ * driver writes 3 there with its buffers, and at 0xa208 the class of a
+ * zone's area, 0 to 3 for up to 8192, 16384, 32768 samples and more, which
+ * is what keeps a sum of 8-bit samples in 21 bits).
+ */
+static void isp_stats_t33_defog(IngenicIspState *s, ImageSensorState *sensor,
+                                uint32_t frame)
+{
+    uint32_t df_x[T41_DEFOG_COLS + 1], df_y[T41_DEFOG_ROWS + 1];
+    uint32_t w[T41_DEFOG_WORDS], tag = frame & 0xff, fw, fh;
+    unsigned shift = R(0xa208) & 3;
+    g_autofree uint8_t *pic = NULL;
+    g_autofree int8_t *none_c = NULL, *none_r = NULL, *dfc = NULL, *dfr = NULL;
+    g_autofree IspT41Sums *sum = NULL;
+    const uint8_t *ref;
+    hwaddr addr;
+
+    isp_frame_size(s, &fw, &fh);
+    if (!fw || !fh || !R(0xa210)) {
+        return;
+    }
+    isp_t41_even(df_x, T41_DEFOG_COLS, extract32(R(0xa040), 0, 8), fw);
+    isp_t41_even(df_y, T41_DEFOG_ROWS, extract32(R(0xa040), 16, 8), fh);
+    none_c = g_malloc(fw);
+    none_r = g_malloc(fh);
+    dfc = g_malloc(fw);
+    dfr = g_malloc(fh);
+    isp_t31_map(none_c, fw, df_x, 0);
+    isp_t31_map(none_r, fh, df_y, 0);
+    isp_t31_map(dfc, fw, df_x, T41_DEFOG_COLS);
+    isp_t31_map(dfr, fh, df_y, T41_DEFOG_ROWS);
+    ref = isp_pic_ref(s, sensor, frame, fw, fh);
+    if (!ref) {
+        pic = g_malloc((size_t)fw * fh * 3 / 2);
+        if (!isp_stats_raw_pic(s, fw, fh, pic)) {
+            image_sensor_render(sensor, frame, fw, fh, pic);
+        }
+        isp_wb_gains(s, sensor, 0, fw, fh, pic, pic + (size_t)fw * fh);
+        ref = pic;
+    }
+    sum = g_new0(IspT41Sums, 1);
+    isp_t41_sum(ref, fw, fh, none_c, none_r, dfc, dfr, none_c, none_r,
+                none_c, none_r, 0, 0, false, false, false, sum);
+    memset(w, 0, sizeof(w));
+    w[0] = tag;
+    for (unsigned z = 0; z < T41_DEFOG_ROWS * T41_DEFOG_COLS; z++) {
+        for (unsigned i = 0; i < 3; i++) {
+            isp_stats_put(w + 2 + z * 2, i * 21, 21,
+                          MIN(sum->defog[z][i] >> shift, 0x1fffff));
+        }
+    }
+    w[T41_DEFOG_WORDS - 1] = tag;
+    addr = isp_t31_next(s, 0xa20c, 0xa210, 0xa230, false);
+    if (addr) {
+        isp_t31_dma(addr, w, T41_DEFOG_WORDS);
+    }
+    isp_raise(s, isp_layout(s)->pipe[0].int_sta, BIT(10));
+}
+
 static void isp_stats(IngenicIspState *s, ImageSensorState *sensor,
                       uint32_t frame, unsigned pipe)
 {
@@ -9606,6 +9674,9 @@ static void isp_stats(IngenicIspState *s, ImageSensorState *sensor,
     }
     if (isp_layout(s)->stats->t41) {
         isp_stats_t41(s, sensor, frame);
+    }
+    if (isp_layout(s)->stats->t33_defog) {
+        isp_stats_t33_defog(s, sensor, frame);
     }
 }
 

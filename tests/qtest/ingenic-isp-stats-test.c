@@ -2690,6 +2690,64 @@ static void test_flat_ae(const void *data)
 }
 
 /*
+ * The T33's and T32 Pro's defog sums, as tisp_defog_interrupt_static and
+ * tisp_defog_get_data read them on 0x30028 bit 10: 10 x 18 zones of three
+ * 21-bit sums in 8 bytes after an 8 byte head, in the next of the buffers
+ * 0xa210 on (0xa20c: how many, less one), its address at 0xa230; 0xa040 the
+ * zones' height and width, 0xa208 the sums' shift
+ */
+#define FLAT_DEFOG      0x01300000      /* 4 buffers of 0x800 bytes */
+
+static void test_flat_defog(const void *data)
+{
+    QTestState *qts = flat_start(data);
+    uint32_t w[2 + 360 + 1], addr = 0, seen = 0;
+    uint64_t z0[3];
+
+    /* no buffer, no interrupt */
+    g_assert_cmphex(qtest_readl(qts, ISP + 0x30028) & BIT(10), ==, 0);
+    qtest_writel(qts, ISP + 0xa040, H / 10 << 16 | W / 18);
+    /* zones of 8193 to 16384 samples: halved, to fit the 21 bits */
+    qtest_writel(qts, ISP + 0xa208, 1);
+    for (int i = 0; i < 4; i++) {
+        qtest_writel(qts, ISP + 0xa210 + i * 4, FLAT_DEFOG + i * 0x800);
+    }
+    qtest_writel(qts, ISP + 0xa20c, 3);
+    for (int n = 0; n < 5; n++) {
+        qtest_writel(qts, ISP + 0x30024, BIT(10));
+        qtest_clock_step(qts, FRAME_NS);
+        g_assert_cmphex(qtest_readl(qts, ISP + 0x30028) & BIT(10), ==,
+                        BIT(10));
+        /* one of the four, and not the same one every time */
+        addr = qtest_readl(qts, ISP + 0xa230);
+        g_assert_cmphex(addr & ~0x1800, ==, FLAT_DEFOG);
+        seen |= BIT(extract32(addr, 11, 2));
+    }
+    g_assert_cmpuint(ctpop32(seen), >, 1);
+    qtest_memread(qts, addr, w, sizeof(w));
+    for (int i = 0; i < ARRAY_SIZE(w); i++) {
+        w[i] = le32_to_cpu(w[i]);
+    }
+    g_assert_cmpuint(w[0], ==, w[2 + 360]);
+    for (int i = 0; i < 3; i++) {
+        z0[i] = bits_at(w + 2, i * 21, 21);
+        g_assert_cmpuint(z0[i], >, 0);
+        g_assert_cmpuint(z0[i], <=, 255 * (H / 10) * (W / 18) / 2);
+    }
+    /* shifted by 0xa208 */
+    qtest_writel(qts, ISP + 0xa208, 3);
+    qtest_clock_step(qts, FRAME_NS);
+    qtest_memread(qts, qtest_readl(qts, ISP + 0xa230), w, sizeof(w));
+    for (int i = 0; i < ARRAY_SIZE(w); i++) {
+        w[i] = le32_to_cpu(w[i]);
+    }
+    for (int i = 0; i < 3; i++) {
+        g_assert_cmpuint(bits_at(w + 2, i * 21, 21), ==, z0[i] >> 2);
+    }
+    qtest_quit(qts);
+}
+
+/*
  * The index registers are the hardware's: a register list that carries them
  * (AE's here, 0x1708c) leaves them be
  */
@@ -2935,6 +2993,10 @@ int main(int argc, char **argv)
     qtest_add_data_func("/ingenic-isp-stats/t32pro/awb-grid", &flat_t32pro,
                         test_flat_awb_grid);
     qtest_add_data_func("/ingenic-isp-stats/t33/ae", &flat_t33, test_flat_ae);
+    qtest_add_data_func("/ingenic-isp-stats/t33/defog", &flat_t33,
+                        test_flat_defog);
+    qtest_add_data_func("/ingenic-isp-stats/t32pro/defog", &flat_t32pro,
+                        test_flat_defog);
     qtest_add_data_func("/ingenic-isp-stats/t33/index", &flat_t33,
                         test_flat_index);
     qtest_add_data_func("/ingenic-isp-stats/t32pro/awb", &flat_t32pro,
