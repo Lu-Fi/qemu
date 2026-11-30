@@ -35,10 +35,12 @@
  * last, over the reference: the model reads the whole reference first.
  * Silicon compresses both; the model keeps NV12 rows, the width rounded up
  * to 64 apart (16 without a ring), which fit and which nothing but the
- * core reads. The T33's lists give the reconstruction address of an intra
- * picture only, and the reference address of the picture after it only,
- * their compressed ring alone saying where otherwise: the model then
- * keeps each ring's last picture itself, by its base (0x10030, 0x28020).
+ * core reads. The T33's libimp gives the reconstruction address of an
+ * intra picture itself; for the others it lists what it read from 0x10168
+ * and 0x1016c after the picture before, where that one's reconstruction
+ * ended, and a picture later lists the same as the reference. A list with
+ * no address leaves the picture to the model, which then keeps each ring's
+ * last picture itself, by its base (0x10030, 0x28020).
  * A source address with bit 31 set comes over IVDC, straight from the ISP,
  * which draws it (the "isp" link).
  *
@@ -118,6 +120,8 @@
 #define ODMA_RECON_Y        0x10008
 #define ODMA_RECON_C        0x1000c
 #define ODMA_RING           0x10030     /* Y base, C base, Y end, C end */
+#define ODMA_POS_Y          0x10168     /* read only: where the last */
+#define ODMA_POS_C          0x1016c     /* reconstruction ended */
 #define EFE_CTRL            0x20000
 #define  EFE_NV21           BIT(0)      /* H.265 */
 #define EFE_STAT            0x20004
@@ -695,8 +699,19 @@ static void hera_done(void *opaque, int ret)
         r->uv = g_steal_pointer(&j->uv);
         g_hash_table_replace(s->refs, GUINT_TO_POINTER(j->key), r);
     } else {
+        uint32_t n = 0;
+
         hera_plane_io(&j->recon_y, j->y, j->w, j->h, true);
         hera_plane_io(&j->recon_c, j->uv, j->w, j->h / 2, true);
+        /*
+         * The T33's libimp reads these after each picture and lists them
+         * as the next P picture's reconstruction and, a picture later, its
+         * reference. Silicon compresses, so its positions come earlier;
+         * these are the model's own, where its rows ended in the ring,
+         * which is where it then reads the reference.
+         */
+        R(ODMA_POS_Y) = hera_row(&j->recon_y, j->h, &n);
+        R(ODMA_POS_C) = hera_row(&j->recon_c, j->h / 2, &n);
     }
     if (ingenic_enc_tap_on(&s->tap) && j->ok) {
         /*
@@ -997,6 +1012,8 @@ static void ingenic_hera_write(void *opaque, hwaddr addr, uint64_t value,
         hera_update(s);
         return;
     case CFGC_INTR_STAT:
+    case ODMA_POS_Y:
+    case ODMA_POS_C:
         return;
     case CFGC_INTR_CLR:
         R(CFGC_INTR_STAT) &= ~v;
