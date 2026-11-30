@@ -504,6 +504,10 @@ ingenic_ivdc_take(unsigned vpu, unsigned sensor, unsigned lines) "VPU%u takes se
 ingenic_ivdc_start(unsigned vpu, unsigned sensor, int live) "VPU%u starts for sensor %u, sensor %d's frame live"
 ingenic_ivdc_ring(uint32_t wr, uint32_t rd) "0x208 0x%08x, 0x3a8 0x%08x"
 
+# ingenic-ldc.c
+ingenic_ldc_read(const char *model, uint32_t off, uint32_t val) "%s 0x%04x -> 0x%08x"
+ingenic_ldc_write(const char *model, uint32_t off, uint32_t val) "%s 0x%04x <- 0x%08x"
+
 # ingenic-mipi-csi.c
 ingenic_mipi_csi_rx(bool on) "receiving %d"
 
