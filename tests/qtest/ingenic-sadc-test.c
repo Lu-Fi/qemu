@@ -20,6 +20,7 @@
 #define ADATA           (SADC + 0x10)
 #define ADCLK           (SADC + 0x20)
 #define ADSTB           (SADC + 0x24)
+#define ADRETM          (SADC + 0x28)
 
 #define POWER           0x8000
 #define SLOW_NS         699242667   /* (0xffff + 20) * 256 / 24 MHz */
@@ -91,6 +92,18 @@ static void test_power_down_mid(void)
     qtest_quit(qts);
 }
 
+/* A T31X's ADCLK, ADSTB and ADRETM out of reset */
+static void test_t31_reset(void)
+{
+    QTestState *qts = qtest_init("-machine ingenic-t31 "
+                                 "-global ingenic-t31.soc-variant=t31x");
+
+    g_assert_cmphex(qtest_readl(qts, ADCLK), ==, 0x00041000);
+    g_assert_cmphex(qtest_readl(qts, ADSTB), ==, 0x00100000);
+    g_assert_cmphex(qtest_readl(qts, ADRETM), ==, 0);
+    qtest_quit(qts);
+}
+
 /* A channel set while the converter is down never converts */
 static void test_set_powered_down(void)
 {
@@ -112,5 +125,6 @@ int main(int argc, char **argv)
     qtest_add_func("ingenic-sadc/slow", test_slow);
     qtest_add_func("ingenic-sadc/power-down-mid", test_power_down_mid);
     qtest_add_func("ingenic-sadc/set-powered-down", test_set_powered_down);
+    qtest_add_func("ingenic-sadc/t31-reset", test_t31_reset);
     return g_test_run();
 }
