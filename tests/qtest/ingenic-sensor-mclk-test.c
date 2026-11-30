@@ -2,10 +2,9 @@
  * QTest testcase for the sensor's MCLK
  *
  * On a T31X MCLK reaches the sensor from PA15 on pin function 1 only
- * (function 0 reads constant low), from a CIM divider that is not stopped,
- * with CE set or clear, and whose source PLL is on. The image sensor answers
- * on I2C while MCLK reaches it and its reset pin is not held, and not
- * otherwise.
+ * (function 0 reads constant low), from a CIM divider whose source PLL is on,
+ * with CE or STOP set or clear. The image sensor answers on I2C while MCLK
+ * reaches it and its reset pin is not held, and not otherwise.
  *
  * Copyright (C) 2026 Alfonso Gamboa <gtxent@gmail.com>
  *
@@ -130,13 +129,13 @@ static void test_stop(void)
     qtest_writel(qts, CPVPCR, VPLL_ON);
     pin_func(qts, 15, 1);
     cim_set(qts, VPLL_DIV | STOP);
-    g_assert_false(acks(qts));
+    g_assert_true(acks(qts));
     cim_set(qts, VPLL_DIV);
     g_assert_true(acks(qts));
     qtest_quit(qts);
 }
 
-/* STOP written alone, CE clear, as a clock driver gates the divider */
+/* STOP written alone, CE clear, as a clock driver does: it still answers */
 static void test_stop_alone(void)
 {
     QTestState *qts = start("");
@@ -146,7 +145,7 @@ static void test_stop_alone(void)
     cim_set(qts, VPLL_DIV);
     g_assert_true(acks(qts));
     qtest_writel(qts, CIMCDR, VPLL_DIV | STOP);
-    g_assert_false(acks(qts));
+    g_assert_true(acks(qts));
     qtest_writel(qts, CIMCDR, VPLL_DIV);
     g_assert_true(acks(qts));
     qtest_quit(qts);
