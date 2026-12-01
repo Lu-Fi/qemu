@@ -13,6 +13,14 @@
 #include "hw/core/sysbus.h"
 #include "qom/object.h"
 
+/*
+ * The T23's VPU clock at the vendor loader's divider, MPLL / 3, the only
+ * rate its LZMA engine is known to work at, and at the vendor kernel's,
+ * MPLL / 2, the fastest its ISP is known to stream with
+ */
+#define INGENIC_T23_VPU_MAX_HZ      400000000
+#define INGENIC_T23_VPU_ISP_MAX_HZ  600000000
+
 #define TYPE_INGENIC_T31_CPM "ingenic-t31-cpm"
 OBJECT_DECLARE_SIMPLE_TYPE(IngenicT31CpmState, INGENIC_T31_CPM)
 

@@ -1610,6 +1610,7 @@ struct IngenicIspLayout {
     hwaddr core_next;               /* bits 11:8: the input it takes next */
     bool vic_ctrl_level;            /* the VIC runs while its bit 0 is set */
     bool vic_stop;                  /* VIC_CTRL's bit 2 stops it */
+    bool vpu_stall;                 /* a frame on too fast a VPU clock: T23 */
     const IngenicIspVicInt *vic_int;
     uint32_t vic_frame_start;
     hwaddr vic_frames;              /* counts the frames it takes */
@@ -1972,6 +1973,7 @@ static const IngenicIspLayout ingenic_t23_isp_layout = {
     .vic_stride = 0x10000,
     .vic_mode = 0x00c,
     .vic_switch = 0x200,
+    .vpu_stall = true,
     .vic_stop = true,
     .vic_int = &ingenic_isp_vic_int,
     .mdma = 0x300,
@@ -3307,6 +3309,7 @@ static bool isp_line_held(IngenicIspState *s,
  * done, runs it in the callback unless x-frame-bh is on.
  */
 static void isp_run_due(IngenicIspState *s);
+static bool isp_vpu_stalls(IngenicIspState *s);
 
 static void isp_frame_due(IngenicIspState *s, unsigned bit)
 {
@@ -10992,6 +10995,16 @@ static void isp_frame_run(IngenicIspVic *v)
         isp_core_turn(s);
         return;
     }
+    if (isp_vpu_stalls(s)) {
+        /* a T23N stalled so has INTC source 30, the VIC's, pending */
+        isp_raise(s, l->vic + v->n * l->vic_stride + l->vic_int->sta,
+                  l->vic_frame_start | VIC_INT_FRAME_DONE);
+        isp_update(s);
+        s->bus_hung = true;
+        ingenic_soc_stall("ingenic-isp", "a frame reached the T23's core "
+                          "with the VPU divider (CPM 0x30) above 600 MHz");
+        return;
+    }
     trace_ingenic_isp_frame(v->n, v->frame, p, sensor->input);
     isp_core_frame(s, sensor, v->frame, v->n, p, waited);
     isp_raise(s, l->vic + v->n * l->vic_stride + l->vic_int->sta,
@@ -11026,6 +11039,44 @@ static void isp_frame(void *opaque)
     isp_txn_begin(s);
     isp_frame_run(v);
     isp_txn_end(s);
+}
+
+/*
+ * A T23's ISP with the VPU divider (CPM 0x30) too fast. Measured on a
+ * T23N, the Zeratul firmware starting the ISP on its RISC-V core with the
+ * state forced just before the core's release: with the divider as
+ * U-Boot's clock driver parks it, 0x60000000 = the bare MPLL, 1200 MHz,
+ * the whole SoC stalls about 40 ms after the release, where the first
+ * frame's statistics were due: no more from the firmware's log, none from
+ * the MIPS core (mid flash read), INTC source 30 pending. That with
+ * CLKGR1 0x33ff, 0x33f7 (IVDC gate open), 0x33fe (VPU gate open) and
+ * 0x33f6 (both). With 0x33f6 and the vendor loader's 0x60000002 (MPLL / 3)
+ * it runs, the IVDC's 0x5c bit 0 set or clear. The kernels that stream on
+ * the part have 0x40000002 (MPLL / 3) or 0x40000001 (MPLL / 2, the
+ * vendor's Zeratul kernel) when their first frame comes.
+ *
+ * So the rate decides, and the model stalls above MPLL / 2's 600 MHz,
+ * whatever the gates. A gate shut with the divider set was not measured:
+ * by its code a 7.4 kernel that streams on a T23N has the VPU gate (bit 0)
+ * shut and 0x40000002 at its first frame, CLKGR1 not read on the board.
+ * The model does not stall there, nor with a divider no one has written
+ * (the CPM gives no rate for it). Rates between 600 and 1200 MHz are not
+ * measured and no guest is known to set one: they stall here. The T31 has
+ * no VPU divider there and was not measured.
+ *
+ * Which of the firmware's writes it stalls at is not known closer than
+ * that: after its last log line it sets the core and the VIC up, starts
+ * the VIC and waits for the first frame's statistics. The model stalls as
+ * the first frame reaches the core, the VIC's status raised. Stalled is
+ * every CPU stopped until a reset, the RISC-V core's too
+ * (ingenic_soc_stall()), devices and timers running on: nothing on the
+ * part answered, and whether its watchdog would have reset it was not
+ * tried.
+ */
+static bool isp_vpu_stalls(IngenicIspState *s)
+{
+    return isp_layout(s)->vpu_stall && s->cpm &&
+           !object_property_get_bool(s->cpm, "vpu-clock", NULL);
 }
 
 static void isp_frame_timer(void *opaque)
