@@ -880,6 +880,188 @@ static void test_migrate(const void *data)
     unlink(path);
 }
 
+/*
+ * The RTOS's master watchdog. The SoC's reset shows in its SD host, whose
+ * power register goes back to 0.
+ */
+#define WDT_MS          12000
+#define MS              1000000LL
+
+static QTestState *wdt_start(const char *opts, Msg *m)
+{
+    QTestState *qts = qtest_initf("-machine ingenic-t41 "
+                                  "-device atbm6461,bus=msc0%s", opts);
+
+    tx_hdr = 32;
+    sdio_enumerate(qts);
+    irq_enable(qts);
+    iot_startup(qts, m);
+    return qts;
+}
+
+static void wdt_expect_reset(QTestState *qts, bool reset)
+{
+    for (int tries = 0; tries < (reset ? 5000 : 50); tries++) {
+        if (!qtest_readb(qts, SDHCI + SD_POWER)) {
+            g_assert_true(reset);
+            return;
+        }
+        g_usleep(1000);
+    }
+    g_assert_false(reset);
+}
+
+/* Nothing stops it: the SoC is reset at the period, and again a period on */
+static void test_6461_wdt_expire(const void *data)
+{
+    Msg m;
+    QTestState *qts = wdt_start("", &m);
+
+    qtest_clock_set(qts, (WDT_MS - 100) * MS);
+    wdt_expect_reset(qts, false);
+    qtest_clock_set(qts, (WDT_MS + 100) * MS);
+    wdt_expect_reset(qts, true);
+
+    qtest_writeb(qts, SDHCI + SD_POWER, 0x0f);
+    qtest_clock_set(qts, (2 * WDT_MS - 100) * MS);
+    wdt_expect_reset(qts, false);
+    qtest_clock_set(qts, (2 * WDT_MS + 100) * MS);
+    wdt_expect_reset(qts, true);
+    tx_hdr = 8;
+    qtest_quit(qts);
+}
+
+/* 0x13 stops it, a feed does not start it, 0x12 starts it from then */
+static void test_6461_wdt_disable(const void *data)
+{
+    Msg m;
+    QTestState *qts = wdt_start("", &m);
+
+    rtos(qts, &m, 0x13, NULL, 0);
+    rtos(qts, &m, 0x15, NULL, 0);
+    qtest_clock_set(qts, 40000 * MS);
+    wdt_expect_reset(qts, false);
+    rtos(qts, &m, 0x12, NULL, 0);
+    qtest_clock_set(qts, (40000 + WDT_MS - 100) * MS);
+    wdt_expect_reset(qts, false);
+    qtest_clock_set(qts, (40000 + WDT_MS + 100) * MS);
+    wdt_expect_reset(qts, true);
+    tx_hdr = 8;
+    qtest_quit(qts);
+}
+
+/* 0x14 gives the period in seconds and 0x15 feeds a running one */
+static void test_6461_wdt_feed(const void *data)
+{
+    Msg m;
+    QTestState *qts = wdt_start("", &m);
+    uint8_t v[4];
+
+    stl_le_p(v, 5);
+    rtos(qts, &m, 0x14, v, 4);
+    qtest_clock_set(qts, 4500 * MS);
+    rtos(qts, &m, 0x15, NULL, 0);
+    qtest_clock_set(qts, 9400 * MS);
+    wdt_expect_reset(qts, false);
+    qtest_clock_set(qts, 9600 * MS);
+    wdt_expect_reset(qts, true);
+    tx_hdr = 8;
+    qtest_quit(qts);
+}
+
+/*
+ * The chip does not see the SoC reboot: the watchdog runs on to its
+ * deadline, and one that was stopped stays stopped
+ */
+static void test_6461_wdt_soc_reset(const void *data)
+{
+    Msg m;
+    QTestState *qts = wdt_start("", &m);
+
+    qtest_clock_set(qts, 5000 * MS);
+    qtest_system_reset(qts);
+    qtest_writeb(qts, SDHCI + SD_POWER, 0x0f);
+    qtest_clock_set(qts, (WDT_MS - 100) * MS);
+    wdt_expect_reset(qts, false);
+    qtest_clock_set(qts, (WDT_MS + 100) * MS);
+    wdt_expect_reset(qts, true);
+
+    sdio_enumerate(qts);
+    irq_enable(qts);
+    iot_startup(qts, &m);
+    rtos(qts, &m, 0x13, NULL, 0);
+    qtest_system_reset(qts);
+    qtest_writeb(qts, SDHCI + SD_POWER, 0x0f);
+    qtest_clock_set(qts, 60000 * MS);
+    wdt_expect_reset(qts, false);
+    tx_hdr = 8;
+    qtest_quit(qts);
+}
+
+/* A SoC with its own supply is left alone and finds the firmware restarted */
+static void test_6461_wdt_ignore(const void *data)
+{
+    Msg m;
+    QTestState *qts = wdt_start(",on-chip-reset=ignore", &m);
+
+    for (int i = 1; i <= 2; i++) {
+        qtest_clock_set(qts, (i * WDT_MS - 100) * MS);
+        g_assert_false(msg_pop(qts, &m));
+        qtest_clock_set(qts, i * WDT_MS * MS);
+        wdt_expect_reset(qts, false);
+        g_assert_cmphex(hif_read(qts, HIF_CONFIG) & CONFIG_IRQ, ==, 0);
+        irq_enable(qts);
+        iot_startup(qts, &m);
+    }
+    tx_hdr = 8;
+    qtest_quit(qts);
+
+    /* and no period is no watchdog */
+    qts = wdt_start(",mcu-wdt-ms=0", &m);
+    qtest_clock_set(qts, 60000 * MS);
+    wdt_expect_reset(qts, false);
+    tx_hdr = 8;
+    qtest_quit(qts);
+}
+
+/* The deadline and the period a command gave go with the machine */
+static void test_6461_wdt_migrate(const void *data)
+{
+    const char *cmd = "-machine ingenic-t41 -device atbm6461,bus=msc0";
+    g_autofree char *path = g_strdup_printf("%s/atbm-wdt-%d.state",
+                                            g_get_tmp_dir(), getpid());
+    g_autofree char *uri = g_strdup_printf("file:%s", path);
+    QTestState *src, *dst;
+    uint8_t v[4];
+    Msg m;
+
+    src = wdt_start("", &m);
+    stl_le_p(v, 20);
+    rtos(src, &m, 0x14, v, 4);
+    qtest_qmp_assert_success(src, "{ 'execute': 'stop' }");
+    qtest_qmp_assert_success(src, "{ 'execute': 'migrate', 'arguments': "
+                             "{ 'uri': %s } }", uri);
+    wait_status(src, "query-migrate", "active");
+
+    dst = qtest_initf("%s -incoming %s", cmd, uri);
+    wait_status(dst, "query-status", "inmigrate");
+    qtest_qmp_assert_success(dst, "{ 'execute': 'cont' }");
+    /* qtest's clock starts at 0 in each QEMU: the deadline is 20.5 s */
+    qtest_clock_set(dst, 20400 * MS);
+    wdt_expect_reset(dst, false);
+    /* a feed takes the period that came with it */
+    rtos(dst, &m, 0x15, NULL, 0);
+    qtest_clock_set(dst, 40300 * MS);
+    wdt_expect_reset(dst, false);
+    qtest_clock_set(dst, 40500 * MS);
+    wdt_expect_reset(dst, true);
+
+    tx_hdr = 8;
+    qtest_quit(dst);
+    qtest_quit(src);
+    unlink(path);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
@@ -914,5 +1096,16 @@ int main(int argc, char **argv)
     qtest_add_data_func("atbm/6461/rtos", "atbm6461", test_6461_rtos);
     qtest_add_data_func("atbm/6461/connect", "atbm6461", test_6461_connect);
     qtest_add_data_func("atbm/6461/no-confirm", "atbm6461", test_no_confirm);
+    qtest_add_data_func("atbm/6461/wdt/expire", "atbm6461",
+                        test_6461_wdt_expire);
+    qtest_add_data_func("atbm/6461/wdt/disable", "atbm6461",
+                        test_6461_wdt_disable);
+    qtest_add_data_func("atbm/6461/wdt/feed", "atbm6461", test_6461_wdt_feed);
+    qtest_add_data_func("atbm/6461/wdt/soc-reset", "atbm6461",
+                        test_6461_wdt_soc_reset);
+    qtest_add_data_func("atbm/6461/wdt/ignore", "atbm6461",
+                        test_6461_wdt_ignore);
+    qtest_add_data_func("atbm/6461/wdt/migrate", "atbm6461",
+                        test_6461_wdt_migrate);
     return g_test_run();
 }

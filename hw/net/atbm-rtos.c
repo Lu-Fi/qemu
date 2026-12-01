@@ -13,6 +13,19 @@
  * camera's mcu_test and ajcloud programs; what the real core answers to
  * each, and what its return codes mean, is assumed (zero for success).
  *
+ * The master watchdog is read from a stock firmware (1.0.6u7, its lp_mgr)
+ * and seen on a Wansview A1. It is a software timer of the RTOS, 12 s
+ * unless command 0x14 gives another period, that the firmware starts when
+ * it switches the camera SoC's supply on, which it does as it boots.
+ * Command 0x13 stops it, 0x12 starts it over, 0x15 starts it over if it
+ * runs. Nothing else feeds it and nothing but 0x12 starts it again: not a
+ * reboot of the SoC, which the chip does not see. When it expires the
+ * firmware reboots the whole chip (master_wdt_timer_cb, system_reboot),
+ * the pad that holds the SoC's supply falls with it, and the firmware that
+ * boots next powers the SoC and arms the watchdog again. The model does
+ * that at the expiry: a camera's 0.6 s of notice and the second or two its
+ * SoC stays without power are not modelled.
+ *
  * Copyright (C) 2026 Alfonso Gamboa <gtxent@gmail.com>
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -21,6 +34,9 @@
 #include "qemu/osdep.h"
 #include "qemu/bswap.h"
 #include "qemu/cutils.h"
+#include "qemu/log.h"
+#include "qemu/timer.h"
+#include "migration/vmstate.h"
 #include <zlib.h>
 #include "atbm-wifi.h"
 #include "trace.h"
@@ -41,6 +57,8 @@
 #define CMD_SET_DETECT_RANGE    0x0d
 #define CMD_WDT_ENABLE          0x12
 #define CMD_WDT_DISABLE         0x13
+#define CMD_WDT_SET_PERIOD      0x14
+#define CMD_WDT_FEED            0x15
 #define CMD_SET_UPGRADE_ITV     0x18
 #define CMD_GET_BATTERY         0x1a
 #define CMD_GET_VOLTAGE         0x1b
@@ -77,6 +95,61 @@ static size_t rtos_reply(uint8_t *resp, size_t resp_len, const void *data,
     len = MIN(len, resp_len - RESP_DATA);
     memcpy(resp + RESP_DATA, data, len);
     return len;
+}
+
+static void rtos_wdt_arm(AtbmRtos *r)
+{
+    trace_atbm_rtos_wdt_arm(r->wdt_ms);
+    r->wdt = true;
+    timer_mod(r->wdt_timer,
+              qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + r->wdt_ms);
+}
+
+static void rtos_wdt_stop(AtbmRtos *r)
+{
+    if (timer_pending(r->wdt_timer)) {
+        trace_atbm_rtos_wdt_stop(timer_expire_time_ns(r->wdt_timer) /
+                                 SCALE_MS -
+                                 qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL));
+    }
+    r->wdt = false;
+    timer_del(r->wdt_timer);
+}
+
+void atbm_rtos_boot(AtbmCore *c)
+{
+    AtbmRtos *r = &c->rtos_state;
+
+    r->wdt_ms = c->mcu_wdt_ms;
+    if (r->wdt_ms) {
+        rtos_wdt_arm(r);
+    } else {
+        rtos_wdt_stop(r);
+    }
+}
+
+/* The firmware reboots the chip, and the SoC loses its supply with it */
+static void rtos_wdt_expire(void *opaque)
+{
+    AtbmCore *c = opaque;
+
+    trace_atbm_rtos_wdt_expire(c->rtos_state.wdt_ms);
+    qemu_log_mask(LOG_GUEST_ERROR, "atbm-rtos: the master watchdog expired "
+                  "(%u ms, no command 0x13 or 0x15): the chip restarts\n",
+                  c->rtos_state.wdt_ms);
+    atbm_rtos_boot(c);
+    c->chip_reset(c);
+}
+
+void atbm_rtos_init(AtbmCore *c)
+{
+    c->rtos_state.wdt_timer = timer_new_ms(QEMU_CLOCK_VIRTUAL,
+                                           rtos_wdt_expire, c);
+}
+
+void atbm_rtos_finalize(AtbmCore *c)
+{
+    timer_free(c->rtos_state.wdt_timer);
 }
 
 void atbm_rtos_cmd(AtbmCore *c, const uint8_t *req, size_t len,
@@ -121,8 +194,24 @@ void atbm_rtos_cmd(AtbmCore *c, const uint8_t *req, size_t len,
         r->detect_range = val;
         break;
     case CMD_WDT_ENABLE:
+        rtos_wdt_arm(r);
+        break;
     case CMD_WDT_DISABLE:
-        r->wdt = id == CMD_WDT_ENABLE;
+        rtos_wdt_stop(r);
+        break;
+    case CMD_WDT_SET_PERIOD:
+        /* in seconds; what the firmware's timer makes of none is not known */
+        if (val) {
+            r->wdt_ms = val * 1000;
+            if (timer_pending(r->wdt_timer)) {
+                rtos_wdt_arm(r);
+            }
+        }
+        break;
+    case CMD_WDT_FEED:
+        if (timer_pending(r->wdt_timer)) {
+            rtos_wdt_arm(r);
+        }
         break;
     case CMD_SET_UPGRADE_ITV:
         r->upgrade_interval = val;
@@ -179,6 +268,18 @@ void atbm_rtos_cmd(AtbmCore *c, const uint8_t *req, size_t len,
     stl_le_p(resp + RESP_LEN, out);
 }
 
+/* always sent: a stream without it leaves the watchdog as the RTOS booted */
+static const VMStateDescription vmstate_atbm_rtos_wdt = {
+    .name = "atbm-rtos/wdt",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .fields = (const VMStateField[]) {
+        VMSTATE_TIMER_PTR(wdt_timer, AtbmRtos),
+        VMSTATE_UINT32(wdt_ms, AtbmRtos),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
 const VMStateDescription vmstate_atbm_rtos = {
     .name = "atbm-rtos",
     .version_id = 1,
@@ -194,5 +295,9 @@ const VMStateDescription vmstate_atbm_rtos = {
         VMSTATE_BOOL(ble, AtbmRtos),
         VMSTATE_BUFFER_UNSAFE(fw_date, AtbmRtos, 0, 16),
         VMSTATE_END_OF_LIST()
+    },
+    .subsections = (const VMStateDescription * const []) {
+        &vmstate_atbm_rtos_wdt,
+        NULL
     },
 };

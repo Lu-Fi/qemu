@@ -88,6 +88,9 @@ typedef struct AtbmRtos {
     bool wdt;
     bool ble;
     char fw_date[16];
+    /* the master watchdog: armed while the timer runs */
+    QEMUTimer *wdt_timer;
+    uint32_t wdt_ms;
 } AtbmRtos;
 
 struct AtbmCore {
@@ -136,6 +139,10 @@ struct AtbmCore {
     /* the part runs the RTOS beside the Wi-Fi firmware: the 6461 */
     bool rtos;
     AtbmRtos rtos_state;
+    /* the master watchdog's period when the RTOS starts; 0 leaves it off */
+    uint32_t mcu_wdt_ms;
+    /* the RTOS restarted the chip: the front end's part of it */
+    void (*chip_reset)(AtbmCore *c);
 
     /*
      * The 6441's low-power side: a UART to the SoC, the line that wakes it
@@ -257,6 +264,10 @@ void atbm_iot_wake(AtbmCore *c, unsigned reason);
 /* The RTOS's commands, in atbm-rtos.c: fills the answer to a request */
 void atbm_rtos_cmd(AtbmCore *c, const uint8_t *req, size_t len,
                    uint8_t *resp, size_t resp_len);
+/* The RTOS starts, as at the chip's power-on: it arms its watchdog */
+void atbm_rtos_boot(AtbmCore *c);
+void atbm_rtos_init(AtbmCore *c);
+void atbm_rtos_finalize(AtbmCore *c);
 
 /* The MCU, in atbm-mcu.c */
 void atbm_mcu_init(AtbmCore *c);
