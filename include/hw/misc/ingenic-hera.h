@@ -40,6 +40,7 @@ struct IngenicHeraState {
     IngenicEncTap tap;
     uint32_t h265_threads;      /* host threads for an H.265 picture */
     uint32_t bsfull_overshoot;  /* bytes past a half at a BSFULL stop */
+    bool t33;                   /* the T33 family's: 0x10168, 0x1016c */
     char *h264_motion;          /* "off" or "search" */
     char *h265_motion;          /* "off" or "search" */
     uint32_t h264_threads;      /* host threads for the vector search */

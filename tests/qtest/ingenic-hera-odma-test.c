@@ -8,7 +8,9 @@
  * addresses (the model keeps the reference itself), with the addresses a
  * libimp would list from the read-back, and the same in a ring that the P
  * picture's reconstruction wraps in. The positions are where the model's
- * rows ended, and the P picture's bytes are the same all three times.
+ * rows ended, and the P picture's bytes are the same all three times. A
+ * T32LQ reads 0 at both after each picture, its libimp listing every
+ * address itself: on a T32 they stay 0.
  *
  * Copyright (C) 2026 Lu-Fi <lutz@fiebach.de>
  *
@@ -112,7 +114,7 @@ static uint32_t job(QTestState *qts, bool intra, int step,
 /* An I and a P picture; the P picture's bytes */
 static uint32_t pictures(bool listed, bool ring, uint8_t *out)
 {
-    QTestState *qts = qtest_init("-machine ingenic-t32");
+    QTestState *qts = qtest_init("-machine ingenic-t33");
     const uint32_t share = ring ? BUF_SHARE : 0;
     const uint32_t y_len = ring ? Y_RING : 0, c_len = ring ? C_RING : 0;
     const Pair rings[] = {
@@ -187,9 +189,25 @@ static void test_odma_pos(gconstpointer data)
     g_assert_cmpmem(listed, listed_len, kept, kept_len);
 }
 
+/* A T32's stay 0, wherever its lists have the reconstruction written */
+static void test_odma_t32(void)
+{
+    QTestState *qts = qtest_init("-machine ingenic-t32");
+    const Pair more[] = {
+        { ODMA_RECON_Y, REC_Y }, { ODMA_RECON_C, REC_C },
+    };
+    g_autofree uint8_t *out = g_malloc(0x20000);
+
+    job(qts, true, 0, more, ARRAY_SIZE(more), out);
+    g_assert_cmphex(qtest_readl(qts, HERA + ODMA_POS_Y), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, HERA + ODMA_POS_C), ==, 0);
+    qtest_quit(qts);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
+    qtest_add_func("ingenic/hera-odma/t32", test_odma_t32);
     qtest_add_data_func("ingenic/hera-odma/plain", GINT_TO_POINTER(0),
                         test_odma_pos);
     qtest_add_data_func("ingenic/hera-odma/ring", GINT_TO_POINTER(1),
