@@ -562,6 +562,7 @@ static void ingenic_t31_cpm_write(void *opaque, hwaddr offset,
         } else if (s->ivdc_gate_bit != INGENIC_T31_CPM_NO_GATE) {
             qemu_set_irq(s->ivdc_gate,
                          !extract32(value, s->ivdc_gate_bit, 1));
+            qemu_set_irq(s->lzma_clock, !(value & s->lzma_gates));
         }
         ingenic_t31_cpm_update_cpu_clk(s, true);
         break;
@@ -788,6 +789,7 @@ static void ingenic_t31_cpm_reset_exit(Object *obj, ResetType type)
     if (s->ivdc_gate_bit != INGENIC_T31_CPM_NO_GATE) {
         qemu_set_irq(s->ivdc_gate,
                      !extract32(s->clkgr1_reset, s->ivdc_gate_bit, 1));
+        qemu_set_irq(s->lzma_clock, !(s->clkgr1_reset & s->lzma_gates));
     }
     ingenic_t31_cpm_uart_clocks(s, s->clkgr0_reset);
     ingenic_t31_cpm_hash_clock(s, s->clkgr0_reset);
@@ -848,6 +850,7 @@ static void ingenic_t31_cpm_init(Object *obj)
     qdev_init_gpio_out_named(DEVICE(s), &s->cim_clock, "cim-clock", 1);
     qdev_init_gpio_out_named(DEVICE(s), &s->ivdc_clock, "ivdc-clock", 1);
     qdev_init_gpio_out_named(DEVICE(s), &s->ivdc_gate, "ivdc-gate", 1);
+    qdev_init_gpio_out_named(DEVICE(s), &s->lzma_clock, "lzma-clock", 1);
     qdev_init_gpio_out_named(DEVICE(s), s->uart_clock, "uart-clock",
                              INGENIC_T31_CPM_UARTS);
     qdev_init_gpio_out_named(DEVICE(s), &s->ephy_up, "ephy-up", 1);
@@ -895,6 +898,7 @@ static const Property ingenic_t31_cpm_properties[] = {
                       INGENIC_T31_CPM_NO_GATE),
     DEFINE_PROP_UINT8("lcd-gate", IngenicT31CpmState, lcd_gate_bit,
                       INGENIC_T31_CPM_NO_GATE),
+    DEFINE_PROP_UINT32("lzma-gates", IngenicT31CpmState, lzma_gates, 0),
     DEFINE_PROP_UINT8("ivdc-gate", IngenicT31CpmState, ivdc_gate_bit,
                       INGENIC_T31_CPM_NO_GATE),
     DEFINE_PROP_UINT32("usbrdt-mask", IngenicT31CpmState, usbrdt_mask,

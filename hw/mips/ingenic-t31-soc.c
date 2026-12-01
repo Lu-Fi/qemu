@@ -796,9 +796,13 @@ Clock *ingenic_t31_cpu_clock(IngenicT31State *s)
                v->cpuid != T32PRO_CPUID) {
         qdev_prop_set_uint8(cpm, "i2s-duty", INGENIC_T31_I2S_DUTY_T32);
     }
-    /* The T23's IVDC gate, which reads 1 shut */
+    /*
+     * The T23's IVDC gate, which reads 1 shut; its LZMA engine needs that
+     * and the VPU's, bit 0, open
+     */
     if (extract32(v->cpuid, 12, 16) == 0x0023) {
         qdev_prop_set_uint8(cpm, "ivdc-gate", 3);
+        qdev_prop_set_uint32(cpm, "lzma-gates", BIT(3) | BIT(0));
     }
     /*
      * A -kernel boot gets the dividers as U-Boot leaves them, which the
@@ -2483,7 +2487,8 @@ static void ingenic_t31_realize(DeviceState *dev, Error **errp)
      * reads the first's version and unpacks U-Boot with it (Tassadar's
      * unpacks the kernel and the RAM disk on both at once), and the T23's
      * one, over the SRAM's first page, with the T41's registers: Zeratul's
-     * SPL unpacks the kernel and its RAM disk with it.
+     * SPL unpacks the kernel and its RAM disk with it, having opened the
+     * IVDC's and the VPU's gates and set the VPU's clock.
      */
     {
         const T31Variant *v = (const T31Variant *)s->variant;
@@ -2491,7 +2496,7 @@ static void ingenic_t31_realize(DeviceState *dev, Error **errp)
 
         for (i = 0; i < 2; i++) {
             qdev_prop_set_string(DEVICE(&s->lzma[i]), "model",
-                                 fam & FAM_T23 ? "t41" : "t32");
+                                 fam & FAM_T23 ? "t23" : "t32");
             sysbus_realize(SYS_BUS_DEVICE(&s->lzma[i]), &error_fatal);
         }
         if (fam & (FAM_T32 | FAM_T33)) {
@@ -2506,6 +2511,8 @@ static void ingenic_t31_realize(DeviceState *dev, Error **errp)
         } else if (fam & FAM_T23) {
             sysbus_mmio_map_overlap(SYS_BUS_DEVICE(&s->lzma[0]), 0,
                                     0x132f0000, 1);
+            qdev_connect_gpio_out_named(DEVICE(&s->cpm), "lzma-clock", 0,
+                qdev_get_gpio_in_named(DEVICE(&s->lzma[0]), "clock", 0));
         }
     }
 
