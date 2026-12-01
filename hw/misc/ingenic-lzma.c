@@ -70,6 +70,7 @@
 #include "hw/core/qdev-properties.h"
 #include "hw/misc/ingenic-lzma.h"
 #include "hw/misc/ingenic-cgu.h"
+#include "hw/misc/ingenic-t31-cpm.h"
 #include "hw/misc/ingenic-ivdc.h"
 #include "system/physmem.h"
 
@@ -98,7 +99,6 @@ enum { LZMA_T32, LZMA_T40, LZMA_T41, LZMA_T23 };
 #define T23_CTRL_FAST       0x7881      /* a run on too fast a clock */
 #define T23_FAST_OFF        0x7401      /* every word then, switched off */
 #define T23_VPUCDR          0x30
-#define T23_MAX_HZ          400000000
 
 #define JZ_START_POS_MODEL_INDEX 4
 #define JZ_END_POS_MODEL_INDEX   14
@@ -295,7 +295,8 @@ static bool lzma_fast(IngenicLzmaState *s)
     if (!s->cpm) {
         s->cpm = object_resolve_path_type("", TYPE_INGENIC_CGU, NULL);
     }
-    return s->cpm && ingenic_cgu_hz(s->cpm, T23_VPUCDR) > T23_MAX_HZ;
+    return s->cpm && ingenic_cgu_hz(s->cpm, T23_VPUCDR) >
+                     INGENIC_T23_VPU_MAX_HZ;
 }
 
 static bool lzma_ivdc_on(IngenicLzmaState *s)

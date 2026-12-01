@@ -112,6 +112,7 @@
 #include "hw/core/qdev-clock.h"
 #include "hw/misc/ingenic-riscv.h"
 #include "hw/misc/ingenic-riscv-link.h"
+#include "hw/misc/ingenic-bus-hang.h"
 #include "hw/core/qdev-properties.h"
 #include "hw/core/qdev-properties-system.h"
 #include "migration/blocker.h"
@@ -662,7 +663,7 @@ static void link_hello(IngenicRiscvState *s, uint32_t version)
             link_send(s, IRL_IRQ, i, 0, 1, -1);
         }
     }
-    link_send(s, IRL_CLOCK, 0, 0, s->t23 || s->clock, -1);
+    link_send(s, IRL_CLOCK, 0, 0, !s->stalled && (s->t23 || s->clock), -1);
     riscv_send_count(s);
     link_send(s, IRL_RUN, riscv_boot(s), 0, s->running, -1);
 }
@@ -732,6 +733,17 @@ static void link_event(void *opaque, QEMUChrEvent event)
     }
 }
 
+/* The SoC hangs or stalls: the core executes nothing more until a reset */
+static void riscv_hang(Notifier *n, void *data)
+{
+    IngenicRiscvState *s = container_of(n, IngenicRiscvState, hang);
+
+    if (!s->stalled) {
+        s->stalled = true;
+        link_send(s, IRL_CLOCK, 0, 0, 0, -1);
+    }
+}
+
 static void riscv_reset_hold(Object *obj, ResetType type)
 {
     IngenicRiscvState *s = INGENIC_RISCV(obj);
@@ -777,6 +789,10 @@ static void riscv_reset_hold(Object *obj, ResetType type)
         REG(s, 0x10f8) = 1;
     }
     timer_del(s->cmp_timer);
+    if (s->stalled) {
+        s->stalled = false;
+        link_send(s, IRL_CLOCK, 0, 0, s->t23 || s->clock, -1);
+    }
     riscv_clock(s, 0, s->t23 || s->t32 || s->t41);
     riscv_run(s, false);
     riscv_update_irqs(s);
@@ -832,6 +848,8 @@ static void riscv_realize(DeviceState *dev, Error **errp)
     sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->ctrl);
     s->frame_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, riscv_frame, s);
     s->cmp_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, riscv41_cmp_fire, s);
+    s->hang.notify = riscv_hang;
+    ingenic_bus_hang_add_notifier(&s->hang);
     if (s->ost) {
         ingenic_sysost_set_notify(s->ost, riscv_send_count, s);
     }

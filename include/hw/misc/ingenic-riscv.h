@@ -11,6 +11,7 @@
 #define HW_MISC_INGENIC_RISCV_H
 
 #include "qemu/units.h"
+#include "qemu/notify.h"
 #include "hw/core/sysbus.h"
 #include "hw/core/clock.h"
 #include "hw/misc/ingenic-riscv-link.h"
@@ -39,6 +40,8 @@ struct IngenicRiscvState {
     CharFrontend link;
     Error *migration_blocker;   /* while the core runs in another QEMU */
     bool hello;                 /* the core has said hello */
+    bool stalled;               /* the SoC hung: stopped until a reset */
+    Notifier hang;
     IngenicRiscvMsg rx;
     unsigned rx_len;
     int64_t count_start;        /* when the count restarted, ns */

@@ -825,6 +825,17 @@ static bool ingenic_t31_cpm_get_mclk(Object *obj, Error **errp)
     return ingenic_t31_cpm_mclk_running(INGENIC_T31_CPM(obj));
 }
 
+/*
+ * A T23's VPU divider at a rate its ISP is known to run with, whatever
+ * CLKGR1's gates. See isp_vpu_stalls() in ingenic-isp.c.
+ */
+static bool ingenic_t31_cpm_get_vpu(Object *obj, Error **errp)
+{
+    IngenicT31CpmState *s = INGENIC_T31_CPM(obj);
+
+    return ingenic_t31_cpm_cgu_hz(s, CPM_VPUCDR) <= INGENIC_T23_VPU_ISP_MAX_HZ;
+}
+
 static void ingenic_t31_cpm_init(Object *obj)
 {
     IngenicT31CpmState *s = INGENIC_T31_CPM(obj);
@@ -866,6 +877,7 @@ static void ingenic_t31_cpm_init(Object *obj)
     s->lcd_clk = qdev_init_clock_out(DEVICE(s), "lcd-clk");
     object_property_add_bool(obj, "mclk-running", ingenic_t31_cpm_get_mclk,
                              NULL);
+    object_property_add_bool(obj, "vpu-clock", ingenic_t31_cpm_get_vpu, NULL);
 }
 
 /* Defaults: CPU from APLL, APLL 600 MHz (m=25), MPLL 1200 MHz (m=50) */
