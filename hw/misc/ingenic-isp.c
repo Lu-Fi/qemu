@@ -10487,6 +10487,28 @@ static void isp_frame_end_irq(IngenicIspState *s, unsigned p)
 }
 
 /*
+ * A T31's VIC stopped (VIC_CTRL 4) with a frame on its way through the
+ * core: the rest of it does not come, and neither do the channels' done,
+ * its statistics and the frame end. The Zeratul firmware hands over that
+ * way, a frame in 15/16 of the time (stop, 0x24 bit 0, all ones to 0x20
+ * and to the interrupt clear), leaving the interrupt enables set
+ * (0x4c00303f), and the kernel requests the core's interrupt next, before
+ * its handler can serve one: a T31X takes none. Which of the firmware's
+ * writes it is that ends the frame is not measured; the kernel streams on
+ * with 0x20 as the firmware left it, so that word holds nothing in reset.
+ */
+static void isp_late_drop(IngenicIspState *s)
+{
+    timer_del(s->late_timer);
+    s->late_pending = s->late_ch0 = false;
+    s->held_stats = 0;
+    for (unsigned n = 0; n < INGENIC_ISP_CHANS; n++) {
+        s->chan[0][n].late = false;
+    }
+    s->msca_latched[0] = false;
+}
+
+/*
  * A T31 frame ends a period after it reached the MSCA, its data in memory
  * since and channel 0's counter at the height: the done of each channel that
  * put it out, the channels' busy bits and the frame end come now
@@ -12200,6 +12222,9 @@ static void isp_reg_write(IngenicIspState *s, hwaddr off, uint32_t v)
         if (v & VIC_RESET || (l->vic_stop && (v & VIC_STOP)) ||
             (l->vic_ctrl_level && !(v & VIC_START))) {
             isp_vic_stop(s, vic);
+        }
+        if (l->vic_stop && (v & VIC_STOP) && !vic && s->late_pending) {
+            isp_late_drop(s);
         }
         if (v & VIC_START) {
             isp_vic_start(s, vic);
