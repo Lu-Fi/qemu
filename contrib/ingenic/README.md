@@ -581,6 +581,12 @@ still textured scene 0.5 s, against 0.3 s for the stand-in: it is for
 checking a stream or a decoder, not for a guest that needs its rate. Not
 modelled: partitions below the coding block, bi-prediction and the T31's
 choice of when the record's 0x100 is set.
+The HERA hands a picture over in the halves `libimp` asks for (250 KiB
+each by default), stopping at each until `libimp` has copied it. A T33L's
+core stops a little past a half, the bytes already in the next one and
+counted in the length: `bsfull-overshoot` on `ingenic-hera` is how far,
+33 by default (a T33L's first stop; 32 to 96 over the stops read), 0 for
+a stop at the half's end.
 `capture=DIR` on `ingenic-avpu` leaves each job's slice data, its NV12
 source and its settings (and, for a job coded as H.264 or H.265, here and on
 the Helix, HERA and RADIX, `<name>-<seq>.rec`: its reconstruction as NV12 of

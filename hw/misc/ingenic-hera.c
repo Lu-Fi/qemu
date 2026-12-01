@@ -553,7 +553,11 @@ static int hera_work(void *opaque)
  * half, which it has written there (256033 at the first stop of a 1080p
  * picture in halves of 256000 bytes, 32 to 96 past the half over the stops
  * seen). The model stops bsfull-overshoot bytes past each half, 0 for a
- * stop at the half's end.
+ * stop at the half's end. A stream that ends within the overshoot ends
+ * there, at ENDF, with no stop for the half it filled (assumed: no part
+ * was caught at it). libimp, whose two halves are one buffer, then takes
+ * that half and the bytes past it in one piece, which reads past the
+ * buffer's end where the half is the second.
  */
 static void hera_send(IngenicHeraState *s)
 {
