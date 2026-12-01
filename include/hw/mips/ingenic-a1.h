@@ -210,6 +210,7 @@ struct IngenicA1State {
     uint32_t efuse_bootcfg;
     char *efuse_chipid_hex;     /* efuse-chipid: words 0 to 2 */
     char *efuse_file;           /* efuse-file: a whole array */
+    char *sd_cd;                /* sd-cd: the card-detect GPIO */
     uint32_t efuse_chipid[3];
     uint32_t efuse_dump[64];
     unsigned efuse_dump_words;

@@ -1427,17 +1427,14 @@ static void ingenic_t40_realize(DeviceState *dev, Error **errp)
     /*
      * The board's card-detect GPIO, held low while the first slot has a
      * card: a card inserted or ejected (-drive if=sd, the monitor's eject
-     * and change) moves it, as a socket's switch does
+     * and change) moves it, as a socket's switch does. The vendor kernels'
+     * reference boards: PC6 on Shark (T40), PB27 on Marmot (T41); Tomcat
+     * has it on PB26, where the T41 cameras seen put it
      */
-    if (s->sd_cd >= 0) {
-        if (s->sd_cd >= object_property_get_uint(OBJECT(&s->gpio), "nr-ports",
-                                                 &error_abort) * 32) {
-            error_setg(errp, "sd-cd: no GPIO %d", s->sd_cd);
-            return;
-        }
-        qdev_connect_gpio_out_named(DEVICE(&s->sdhci[0]), "card-detect", 0,
-            qemu_irq_invert(qdev_get_gpio_in_named(DEVICE(&s->gpio), "pull",
-                                                   s->sd_cd)));
+    if (!ingenic_sd_cd_connect(DEVICE(&s->sdhci[0]), DEVICE(&s->gpio),
+            s->sd_cd,
+            ingenic_t40_find_variant(s->soc_variant)->t41 ? 59 : 70, errp)) {
+        return;
     }
 
     /*
@@ -1863,7 +1860,7 @@ static const Property ingenic_t40_properties[] = {
     DEFINE_PROP_STRING("efuse-file", IngenicT40State, efuse_file),
     DEFINE_PROP_INT64("efuse-subsoctype2", IngenicT40State,
                       efuse_subsoctype2_prop, -1),
-    DEFINE_PROP_INT32("sd-cd", IngenicT40State, sd_cd, -1),
+    DEFINE_PROP_STRING("sd-cd", IngenicT40State, sd_cd),
 };
 
 static const VMStateDescription vmstate_t40_gost = {

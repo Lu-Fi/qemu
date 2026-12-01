@@ -1161,6 +1161,16 @@ static void ingenic_a1_realize(DeviceState *dev, Error **errp)
     }
 
     /*
+     * The board's card-detect GPIO, held low while the first slot has a
+     * card, as a socket's switch does: PC11 on the vendor kernel's
+     * reference boards (Calf, Gorilla), which a stock NVR keeps
+     */
+    if (!ingenic_sd_cd_connect(DEVICE(&s->sdhci[0]), DEVICE(&s->gpio),
+                               s->sd_cd, 75, errp)) {
+        return;
+    }
+
+    /*
      * SATA - AHCI controller at 0x130D0000, IRQ -> INTC source 43.
      * Two ports (DTS ports-implemented = 0x3).
      */
@@ -1296,6 +1306,7 @@ static const Property ingenic_a1_props[] = {
     DEFINE_PROP_UINT32("efuse-bootcfg", IngenicA1State, efuse_bootcfg, 0),
     DEFINE_PROP_STRING("efuse-chipid", IngenicA1State, efuse_chipid_hex),
     DEFINE_PROP_STRING("efuse-file", IngenicA1State, efuse_file),
+    DEFINE_PROP_STRING("sd-cd", IngenicA1State, sd_cd),
 };
 
 static const VMStateDescription vmstate_a1_gost = {
