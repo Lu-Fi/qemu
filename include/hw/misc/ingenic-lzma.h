@@ -20,9 +20,11 @@ struct IngenicLzmaState {
 
     MemoryRegion iomem;
     qemu_irq irq;
-    char *model;            /* "t32", "t40" or "t41": the register map */
+    char *model;            /* "t23", "t32", "t40" or "t41" */
     int kind;
     uint32_t regs[64];
+    bool gated;             /* T23: its clock gates are shut */
+    Object *cpm, *ivdc;     /* T23: found as the engine is first used */
 };
 
 #endif

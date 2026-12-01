@@ -29,6 +29,27 @@
  *   t41  CTRL bit 31 as the T40, bit 1 reset, bit 0 start; a finished
  *        run reads 0x80004008. BS_BASE, BS_SIZE, DST_BASE, TIMEOUT
  *        0x10, out length 0x14.
+ *   t23  the T41's words, at 0x132f0000 inside the IVDC and on its and
+ *        the VPU's clocks. As a T23N has it: the engine unpacks with
+ *        CLKGR1 bits 3 (IVDC) and 0 (VPU) clear, the IVDC's 0x5c bit 0
+ *        set and the VPU divider (CPM 0x30) at the vendor loader's
+ *        0x60000002, MPLL / 3 = 400 MHz, and a finished run reads
+ *        0x80004008; switched off after it (bit 31 written again) CTRL
+ *        reads 0x00004000. With the divider as U-Boot's clock driver
+ *        parks it (0x60000000, MPLL / 1) a run ends with status 0x7881 or
+ *        0x78a1 and wrong output, and with bit 31 clear every word reads
+ *        0x00007401.
+ *        Approximations, none of them measured: the model takes any VPU
+ *        rate above 400 MHz as too fast, writes nothing in such a run
+ *        (out length 0, status 0x7881), reads 1 and drops writes with a
+ *        gate shut, as the IVDC around it does, and ignores a start with
+ *        0x5c bit 0 clear. Not modelled: a too-fast engine's words also
+ *        read back as one another in turn (CTRL, source, length,
+ *        destination, timeout, out length), and bit 31 does not always
+ *        flip at the first write of 1 (the vendor loader loops on it).
+ *        The engine reads DDR, not the CPU's D-cache: a stream the SPL
+ *        has not flushed stalls it at the end (out length complete, never
+ *        done). QEMU has no cache to be behind.
  * A run finishes within the write that starts it. The T32's interrupt is
  * CTRL bit 3, which the run sets and a CTRL write with bit 3 clear
  * acknowledges (its vendor driver writes 0 for that); the T32 board's
@@ -48,9 +69,11 @@
 #include "hw/core/irq.h"
 #include "hw/core/qdev-properties.h"
 #include "hw/misc/ingenic-lzma.h"
+#include "hw/misc/ingenic-cgu.h"
+#include "hw/misc/ingenic-ivdc.h"
 #include "system/physmem.h"
 
-enum { LZMA_T32, LZMA_T40, LZMA_T41 };
+enum { LZMA_T32, LZMA_T40, LZMA_T41, LZMA_T23 };
 
 #define CTRL                0x00
 #define BS_BASE             0x04
@@ -71,6 +94,11 @@ enum { LZMA_T32, LZMA_T40, LZMA_T41 };
 #define CTRL_LZMA_MODE      (1u << 31)
 #define T32_VERSION_VALUE   0x20231219
 #define T41_CTRL_DONE       0x4008
+#define T23_CTRL_DONE_BIT   (1u << 3)
+#define T23_CTRL_FAST       0x7881      /* a run on too fast a clock */
+#define T23_FAST_OFF        0x7401      /* every word then, switched off */
+#define T23_VPUCDR          0x30
+#define T23_MAX_HZ          400000000
 
 #define JZ_START_POS_MODEL_INDEX 4
 #define JZ_END_POS_MODEL_INDEX   14
@@ -261,10 +289,35 @@ static void lzma_update_irq(IngenicLzmaState *s)
                  (s->regs[CTRL >> 2] & T32_CTRL_DONE));
 }
 
+/* A T23's engine on a VPU clock faster than the vendor loader's */
+static bool lzma_fast(IngenicLzmaState *s)
+{
+    if (!s->cpm) {
+        s->cpm = object_resolve_path_type("", TYPE_INGENIC_CGU, NULL);
+    }
+    return s->cpm && ingenic_cgu_hz(s->cpm, T23_VPUCDR) > T23_MAX_HZ;
+}
+
+static bool lzma_ivdc_on(IngenicLzmaState *s)
+{
+    if (!s->ivdc) {
+        s->ivdc = object_resolve_path_type("", TYPE_INGENIC_IVDC, NULL);
+    }
+    return !s->ivdc || ingenic_ivdc_lzma_on(s->ivdc);
+}
+
 static uint64_t lzma_read(void *opaque, hwaddr offset, unsigned size)
 {
     IngenicLzmaState *s = opaque;
 
+    if (s->kind == LZMA_T23) {
+        if (s->gated) {
+            return 1;
+        }
+        if (!(s->regs[CTRL >> 2] & CTRL_LZMA_MODE) && lzma_fast(s)) {
+            return T23_FAST_OFF;
+        }
+    }
     if (s->kind == LZMA_T32 && offset == T32_VERSION) {
         return T32_VERSION_VALUE;
     }
@@ -306,16 +359,32 @@ static void lzma_ctrl_write(IngenicLzmaState *s, uint32_t v)
         }
         return;
     case LZMA_T41:
+    case LZMA_T23:
         *ctrl = ((*ctrl ^ (v & CTRL_LZMA_MODE)) & CTRL_LZMA_MODE) |
-                (*ctrl & T41_CTRL_DONE);
+                (*ctrl & (s->kind == LZMA_T23 ? ~CTRL_LZMA_MODE
+                                              : T41_CTRL_DONE));
+        if (s->kind == LZMA_T23 && (v & CTRL_LZMA_MODE) &&
+            !(*ctrl & CTRL_LZMA_MODE)) {
+            *ctrl &= ~T23_CTRL_DONE_BIT;
+        }
         if (v & (1u << 1)) {
-            *ctrl &= ~T41_CTRL_DONE;
+            *ctrl &= CTRL_LZMA_MODE;
             s->regs[T41_OUT_LEN >> 2] = 0;
         }
         if (v & CTRL_START) {
-            if (*ctrl & CTRL_LZMA_MODE) {
+            if (s->kind == LZMA_T23 && (*ctrl & CTRL_LZMA_MODE) &&
+                !lzma_ivdc_on(s)) {
+                qemu_log_mask(LOG_GUEST_ERROR, "ingenic-lzma: started with "
+                              "the IVDC's 0x5c bit 0 clear\n");
+            } else if (s->kind == LZMA_T23 && (*ctrl & CTRL_LZMA_MODE) &&
+                       lzma_fast(s)) {
+                qemu_log_mask(LOG_GUEST_ERROR, "ingenic-lzma: started with "
+                              "the VPU clock above 400 MHz\n");
+                s->regs[T41_OUT_LEN >> 2] = 0;
+                *ctrl = CTRL_LZMA_MODE | T23_CTRL_FAST;
+            } else if (*ctrl & CTRL_LZMA_MODE) {
                 s->regs[T41_OUT_LEN >> 2] = lzma_run(s);
-                *ctrl |= T41_CTRL_DONE;
+                *ctrl = CTRL_LZMA_MODE | T41_CTRL_DONE;
             } else {
                 qemu_log_mask(LOG_UNIMP, "ingenic-lzma: BSCALER mode\n");
             }
@@ -330,6 +399,9 @@ static void lzma_write(void *opaque, hwaddr offset, uint64_t value,
     IngenicLzmaState *s = opaque;
     hwaddr out_len = s->kind == LZMA_T40 ? T40_OUT_LEN : T41_OUT_LEN;
 
+    if (s->kind == LZMA_T23 && s->gated) {
+        return;
+    }
     if (offset == CTRL) {
         lzma_ctrl_write(s, value);
     } else if (offset < sizeof(s->regs) && offset != out_len) {
@@ -346,10 +418,15 @@ static const MemoryRegionOps lzma_ops = {
     .impl = { .min_access_size = 4, .max_access_size = 4 },
 };
 
+static void lzma_clock(void *opaque, int n, int level)
+{
+    INGENIC_LZMA(opaque)->gated = !level;
+}
+
 static void lzma_realize(DeviceState *dev, Error **errp)
 {
     IngenicLzmaState *s = INGENIC_LZMA(dev);
-    static const char *const models[] = { "t32", "t40", "t41" };
+    static const char *const models[] = { "t32", "t40", "t41", "t23" };
 
     for (s->kind = 0; s->kind < ARRAY_SIZE(models); s->kind++) {
         if (s->model && !strcmp(s->model, models[s->kind])) {
@@ -357,7 +434,7 @@ static void lzma_realize(DeviceState *dev, Error **errp)
         }
     }
     if (s->kind == ARRAY_SIZE(models)) {
-        error_setg(errp, "ingenic-lzma: model must be t32, t40 or t41");
+        error_setg(errp, "ingenic-lzma: model must be t23, t32, t40 or t41");
         return;
     }
     /* The T32's two engines sit 32 KiB apart */
@@ -366,6 +443,7 @@ static void lzma_realize(DeviceState *dev, Error **errp)
                           INGENIC_LZMA_IOSIZE / 2 : INGENIC_LZMA_IOSIZE);
     sysbus_init_mmio(SYS_BUS_DEVICE(s), &s->iomem);
     sysbus_init_irq(SYS_BUS_DEVICE(s), &s->irq);
+    qdev_init_gpio_in_named(dev, lzma_clock, "clock", 1);
 }
 
 static void lzma_reset_hold(Object *obj, ResetType type)
@@ -388,11 +466,12 @@ static int lzma_post_load(void *opaque, int version_id)
 
 static const VMStateDescription vmstate_lzma = {
     .name = TYPE_INGENIC_LZMA,
-    .version_id = 1,
+    .version_id = 2,
     .minimum_version_id = 1,
     .post_load = lzma_post_load,
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32_ARRAY(regs, IngenicLzmaState, 64),
+        VMSTATE_BOOL_V(gated, IngenicLzmaState, 2),
         VMSTATE_END_OF_LIST()
     },
 };

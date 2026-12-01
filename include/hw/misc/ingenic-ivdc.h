@@ -53,4 +53,7 @@ struct IngenicIvdcState {
     uint32_t line_ev_lines;
 };
 
+/* Whether a T23's LZMA engine, inside the block, is switched on (0x5c) */
+bool ingenic_ivdc_lzma_on(Object *ivdc);
+
 #endif /* HW_MISC_INGENIC_IVDC_H */

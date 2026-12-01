@@ -132,6 +132,7 @@
 #define IVDC_RAM_LINES      0x028
 #define IVDC_DDR_LINES      0x030
 #define IVDC_INT_EN         0x040
+#define IVDC_LZMA_EN        0x05c       /* T23: bit 0, its LZMA engine */
 #define IVDC_INT_STA        0x044
 #define  INT_DDR_UV_OVF     BIT(1)
 #define  INT_ISP_HALF       BIT(13)
@@ -656,6 +657,13 @@ static void ingenic_ivdc_write(void *opaque, hwaddr addr, uint64_t value,
         return;
     }
     R(addr) = v;
+}
+
+bool ingenic_ivdc_lzma_on(Object *ivdc)
+{
+    IngenicIvdcState *s = INGENIC_IVDC(ivdc);
+
+    return !s->gated && !s->stopped && (R(IVDC_LZMA_EN) & 1);
 }
 
 static const MemoryRegionOps ingenic_ivdc_ops = {
