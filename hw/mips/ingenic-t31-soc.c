@@ -2876,6 +2876,7 @@ static void ingenic_t31_realize(DeviceState *dev, Error **errp)
             hera = SYS_BUS_DEVICE(&s->hera);
             object_property_set_link(OBJECT(hera), "isp", OBJECT(&s->isp),
                                      &error_abort);
+            qdev_prop_set_bit(DEVICE(hera), "t33", fam & FAM_T33);
             sysbus_realize(hera, &error_fatal);
             sysbus_mmio_map(hera, 0, 0x13200000);
             sysbus_connect_irq(hera, 0,

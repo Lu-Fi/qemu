@@ -38,7 +38,9 @@
  * core reads. The T33's libimp gives the reconstruction address of an
  * intra picture itself; for the others it lists what it read from 0x10168
  * and 0x1016c after the picture before, where that one's reconstruction
- * ended, and a picture later lists the same as the reference. A list with
+ * ended, and a picture later lists the same as the reference. A T32's
+ * libimp lists every address itself, and a T32LQ reads 0 at both after
+ * each picture: only the T33 family's read back ("t33"). A list with
  * no address leaves the picture to the model, which then keeps each ring's
  * last picture itself, by its base (0x10030, 0x28020).
  * A source address with bit 31 set comes over IVDC, straight from the ISP,
@@ -121,7 +123,7 @@
 #define ODMA_RECON_Y        0x10008
 #define ODMA_RECON_C        0x1000c
 #define ODMA_RING           0x10030     /* Y base, C base, Y end, C end */
-#define ODMA_POS_Y          0x10168     /* read only: where the last */
+#define ODMA_POS_Y          0x10168     /* read only; T33: where the last */
 #define ODMA_POS_C          0x1016c     /* reconstruction ended */
 #define EFE_CTRL            0x20000
 #define  EFE_NV21           BIT(0)      /* H.265 */
@@ -724,19 +726,21 @@ static void hera_done(void *opaque, int ret)
         r->uv = g_steal_pointer(&j->uv);
         g_hash_table_replace(s->refs, GUINT_TO_POINTER(j->key), r);
     } else {
-        uint32_t n = 0;
-
         hera_plane_io(&j->recon_y, j->y, j->w, j->h, true);
         hera_plane_io(&j->recon_c, j->uv, j->w, j->h / 2, true);
-        /*
-         * The T33's libimp reads these after each picture and lists them
-         * as the next P picture's reconstruction and, a picture later, its
-         * reference. Silicon compresses, so its positions come earlier;
-         * these are the model's own, where its rows ended in the ring,
-         * which is where it then reads the reference.
-         */
-        R(ODMA_POS_Y) = hera_row(&j->recon_y, j->h, &n);
-        R(ODMA_POS_C) = hera_row(&j->recon_c, j->h / 2, &n);
+        if (s->t33) {
+            uint32_t n = 0;
+
+            /*
+             * The T33's libimp reads these after each picture and lists
+             * them as the next P picture's reconstruction and, a picture
+             * later, its reference. Silicon compresses, so its positions
+             * come earlier; these are the model's own, where its rows ended
+             * in the ring, which is where it then reads the reference.
+             */
+            R(ODMA_POS_Y) = hera_row(&j->recon_y, j->h, &n);
+            R(ODMA_POS_C) = hera_row(&j->recon_c, j->h / 2, &n);
+        }
     }
     if (ingenic_enc_tap_on(&s->tap) && j->ok) {
         /*
@@ -918,9 +922,9 @@ static void hera_encode(IngenicHeraState *s)
                                        j->w, j->h);
 
     /*
-     * A list without a reconstruction or reference address (the T33's but
-     * around an intra picture: its compressed ring alone says where) leaves
-     * that picture to the model
+     * A list without a reconstruction or reference address (the T33's
+     * libimp lists what 0x10168 and 0x1016c read, 0 until a picture has
+     * been written at an address) leaves that picture to the model
      */
     j->kept = !R(ODMA_RECON_Y) && !R(ODMA_RECON_C);
     j->key = R(ODMA_RING);
@@ -1261,6 +1265,7 @@ static const Property ingenic_hera_props[] = {
     DEFINE_PROP_UINT32("h264-threads", IngenicHeraState, h264_threads, 1),
     DEFINE_PROP_UINT32("bsfull-overshoot", IngenicHeraState,
                        bsfull_overshoot, 33),
+    DEFINE_PROP_BOOL("t33", IngenicHeraState, t33, false),
     DEFINE_PROP_LINK("isp", IngenicHeraState, isp, TYPE_INGENIC_ISP,
                      IngenicIspState *),
 };
