@@ -34,12 +34,14 @@
 #define IOT_GET_VER_REQ         0x001e
 #define IOT_GET_SDK_VER_REQ     0x001f
 #define IOT_FW_SLEEP_REQ        0x0026
+#define IOT_IPC_DATA_REQ        0x0028
 #define IOT_SCAN_STATE_REQ      0x0029
 #define IOT_RSSI_REQ            0x002a
 #define IOT_SDK_VERSION         "0.3.8.4"
 #define IOT_WAKEUP_EVENT_REQ    0x0037
 #define IOT_CUSTOMER_REQ        0x0038
 #define IOT_CHECK_ALIVE_REQ     0x003a
+#define IOT_NETWORK_OK_REQ      0x003d
 
 #define WSM_EVENT_IND           0x0805
 /* what the host reads of an event: its id, then this many bytes */
@@ -351,6 +353,14 @@ void atbm_iot_wsm(AtbmCore *c, uint16_t id, const uint8_t *body, size_t len)
         qemu_set_irq(c->wake, 0);
     }
     switch (id & 0x3f) {
+    case IOT_IPC_DATA_REQ:
+    case IOT_NETWORK_OK_REQ:
+        /*
+         * The firmware frees these two where it answers the rest
+         * (HI_SDIO_Send_IPC_Data and HI_SDIO_Host_Network_Ok in the SDK's
+         * sdio_demo_main.c), and the drivers send them expecting nothing
+         */
+        return;
     case IOT_JOIN_REQ:
         atbm_iot_join(c, body, len);
         break;

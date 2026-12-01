@@ -491,6 +491,39 @@ static void test_join(const void *data)
     qtest_quit(qts);
 }
 
+/*
+ * The host's word that its network is up, and data for the firmware's
+ * application, are taken without an answer; the request after them is
+ * answered as ever
+ */
+static void test_no_confirm(const void *data)
+{
+    QTestState *qts = qtest_initf("-machine ingenic-t41 "
+                                  "-device %s,bus=msc0", (const char *)data);
+    bool wide = !strcmp(data, "atbm6461");
+    uint8_t body[16] = {};
+    uint8_t cfg[2];
+    Msg m;
+
+    tx_hdr = wide ? 32 : 8;
+    sdio_enumerate(qts);
+    irq_enable(qts);
+    iot_startup(qts, &m);
+
+    msg_push(qts, 0x003d, body, 4);
+    g_assert_false(msg_pop(qts, &m));
+    msg_push(qts, 0x0028, body, sizeof(body));
+    g_assert_false(msg_pop(qts, &m));
+    qtest_clock_step(qts, 100 * 1000000LL);
+    g_assert_false(msg_pop(qts, &m));
+
+    stw_le_p(cfg, 128);
+    request(qts, &m, 0x0002, cfg, 2);
+    g_assert_cmpuint(m.len, ==, 128);
+    tx_hdr = 8;
+    qtest_quit(qts);
+}
+
 static void test_scan(const void *data)
 {
     QTestState *qts = qtest_initf("-machine ingenic-t41 "
@@ -713,7 +746,9 @@ int main(int argc, char **argv)
     qtest_add_data_func("atbm/6041/scan", "atbm6041", test_scan);
     qtest_add_data_func("atbm/6041/download", "atbm6041", test_download);
     qtest_add_data_func("atbm/6041/migrate", "atbm6041", test_migrate);
+    qtest_add_data_func("atbm/6041/no-confirm", "atbm6041", test_no_confirm);
     qtest_add_data_func("atbm/6441/ids", "atbm6441", test_ids);
+    qtest_add_data_func("atbm/6441/no-confirm", "atbm6441", test_no_confirm);
     qtest_add_data_func("atbm/6441/join", "atbm6441", test_join);
     qtest_add_data_func("atbm/6441/scan", "atbm6441", test_scan);
     qtest_add_data_func("atbm/6441/wake", "atbm6441", test_wake);
@@ -721,5 +756,6 @@ int main(int argc, char **argv)
     qtest_add_data_func("atbm/6461/startup", "atbm6461", test_6461_startup);
     qtest_add_data_func("atbm/6461/rtos", "atbm6461", test_6461_rtos);
     qtest_add_data_func("atbm/6461/connect", "atbm6461", test_6461_connect);
+    qtest_add_data_func("atbm/6461/no-confirm", "atbm6461", test_no_confirm);
     return g_test_run();
 }
