@@ -2,7 +2,9 @@
  * QTest testcase for the Ingenic RISC-V core's block on the T41 and the A1
  *
  * What the control word, the words that read 0 and the PMA words read and
- * keep, as a T41NQ and an A1N hold them at their U-Boot prompts.
+ * keep, as a T41NQ and an A1N hold them at their U-Boot prompts. The T23's
+ * block (0x12220000) reads 1 where the core boots (0x04) while CLKGR0 bit
+ * 26 gates it, as a T23N does.
  *
  * Copyright (C) 2026 Alfonso Gamboa <gtxent@gmail.com>
  *
@@ -87,11 +89,38 @@ static void test_a1(void)
     qtest_quit(qts);
 }
 
+#define CPM_CLKGR0      0x10000020
+#define T23_BLOCK       0x12220000
+#define T23_GATE        (1u << 26)
+
+static void test_t23_gate(void)
+{
+    QTestState *qts = qtest_init("-machine ingenic-t23");
+    uint32_t gr = qtest_readl(qts, CPM_CLKGR0);
+
+    g_assert_cmphex(gr & T23_GATE, ==, 0);
+    qtest_writel(qts, T23_BLOCK + 0x04, 0x03ece000);
+    g_assert_cmphex(qtest_readl(qts, T23_BLOCK + 0x04), ==, 0x03ece000);
+    g_assert_cmphex(qtest_readl(qts, T23_BLOCK + 0xf0), ==, 0x80000000);
+
+    qtest_writel(qts, CPM_CLKGR0, gr | T23_GATE);
+    g_assert_cmphex(qtest_readl(qts, T23_BLOCK + 0x04), ==, 1);
+    g_assert_cmphex(qtest_readl(qts, T23_BLOCK + 0xf0), ==, 1);
+    qtest_writel(qts, T23_BLOCK + 0x04, 0x12345678);
+    g_assert_cmphex(qtest_readl(qts, T23_BLOCK + 0x04), ==, 1);
+
+    qtest_writel(qts, CPM_CLKGR0, gr);
+    g_assert_cmphex(qtest_readl(qts, T23_BLOCK + 0x04), ==, 0x03ece000);
+    g_assert_cmphex(qtest_readl(qts, T23_BLOCK + 0xf0), ==, 0x80000000);
+    qtest_quit(qts);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
 
     qtest_add_func("ingenic-riscv-block/t41", test_t41);
     qtest_add_func("ingenic-riscv-block/a1", test_a1);
+    qtest_add_func("ingenic-riscv-block/t23/gate", test_t23_gate);
     return g_test_run();
 }
