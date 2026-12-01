@@ -930,6 +930,17 @@ qemu-system-mipsel -M ingenic-t41 ... \
     -global ingenic-gpio.in-pb=0xfbffffff         # PB26 low: a Wyze Cam v4's card is in
 ```
 
+A pad's internal pull does not show in what it reads unless the pad is
+named in `float-pa` to `float-pf`, the pads nothing outside holds: such a
+pad reads 0 while its pull-down is on (a reset leaves some so) and high
+otherwise, and `in-pX` or a device on the pad can still take it low. The
+boards' own pull-up resistors are not modelled, which is why no pad floats
+by default: a button or a card-detect pad would read pressed, or a card in.
+
+```bash
+    -global ingenic-gpio.float-pc=0x00007800      # PC11 to PC14 are free pads
+```
+
 While the guest runs, set them from the QEMU monitor; with the console on
 stdio, put the monitor on a socket
 (`-monitor unix:qemu.mon,server=on,wait=off`, or `-E` that to
