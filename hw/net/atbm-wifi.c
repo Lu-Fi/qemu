@@ -380,7 +380,9 @@ static void atbm_deliver(void *opaque, const uint8_t *frame, size_t len,
 {
     AtbmCore *c = opaque;
 
-    atbm_iot_net_rx(c, frame, len);
+    if (atbm_iot_net_rx(c, frame, len)) {
+        return;
+    }
     atbm_rx(c, c->join_if, frame, len, protected, 0);
 }
 

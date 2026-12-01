@@ -1263,7 +1263,12 @@ granted: nothing is downloaded, four messages the driver drops come
 first (once after power: the I/O reset a host enumerates the card with
 does not restart the firmware), and the host hands the firmware an SSID and a key in a join
 request and hears the outcome in an event, scans and checks its
-keep-alive the same way. Two requests the firmware takes without an
+keep-alive the same way. The firmware has a network stack of its own:
+once the link is up it takes a DHCP lease on `netdev`, and the event
+that tells the host of the connection comes with that lease in it
+(address, mask, gateway, name servers), which is where a camera's
+interface gets its address. With no DHCP server behind the access point
+the firmware keeps asking and the host hears of no connection. Two requests the firmware takes without an
 answer, and so does the model: the host's word that its network is up
 (0x3d) and data for the firmware's application (0x28). The firmware
 has 32 input buffers, and tells the driver how many it has posted again
