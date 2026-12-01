@@ -5,7 +5,12 @@
  * read back as written. What they wait on is modelled:
  *
  * - VIC: a command written to VIC_CTRL completes at once and the register
- *   reads 0; 1 starts the video input and 2 resets it. Once started it
+ *   reads 0; 1 starts the video input and 2 resets it. On the T23 and T31
+ *   4 stops it: their drivers' error handlers write 4, wait for 0 and
+ *   write 1, and their Zeratul firmware hands over with 0, 4 and a write
+ *   of all ones to the interrupt clear, after which a T23N's kernel
+ *   requests the VIC's interrupt and none comes (0 alone: not known, the
+ *   model takes no command from it). Once started it
  *   takes frames from the image sensor at the sensor's rate. The T31 has
  *   one VIC, at +0xe0000; the T40 three, at +0x80000 + N * 0x10000, each
  *   with its own interrupt; the T41 the first of those.
@@ -388,6 +393,7 @@ static const IngenicIspChanRegs ingenic_t23_isp_chan_regs = {
 
 #define VIC_START           BIT(0)
 #define VIC_RESET           BIT(1)
+#define VIC_STOP            BIT(2)      /* T23, T31 */
 #define VIC_INT_FRAME_DONE  BIT(0)
 #define VIC_MODE_MIPI       2
 #define VIC_MODE_DVP        3
@@ -1603,6 +1609,7 @@ struct IngenicIspLayout {
     uint32_t core_kick_bits;        /* with these bits; 0: bit 0 */
     hwaddr core_next;               /* bits 11:8: the input it takes next */
     bool vic_ctrl_level;            /* the VIC runs while its bit 0 is set */
+    bool vic_stop;                  /* VIC_CTRL's bit 2 stops it */
     const IngenicIspVicInt *vic_int;
     uint32_t vic_frame_start;
     hwaddr vic_frames;              /* counts the frames it takes */
@@ -1843,6 +1850,7 @@ static const IngenicIspLayout ingenic_t31_isp_layout = {
     .vic = 0xe0000,
     .vic_stride = 0x10000,
     .vic_mode = 0x00c,
+    .vic_stop = true,
     .vic_int = &ingenic_isp_vic_int,
     .mdma = 0x300,
     .osd = &ingenic_t31_isp_osd,
@@ -1964,6 +1972,7 @@ static const IngenicIspLayout ingenic_t23_isp_layout = {
     .vic_stride = 0x10000,
     .vic_mode = 0x00c,
     .vic_switch = 0x200,
+    .vic_stop = true,
     .vic_int = &ingenic_isp_vic_int,
     .mdma = 0x300,
     .wb_r = 0x1804,
@@ -12188,7 +12197,8 @@ static void isp_reg_write(IngenicIspState *s, hwaddr off, uint32_t v)
         if (l->vic_ctrl_level) {
             R(off) = v;
         }
-        if (v & VIC_RESET || (l->vic_ctrl_level && !(v & VIC_START))) {
+        if (v & VIC_RESET || (l->vic_stop && (v & VIC_STOP)) ||
+            (l->vic_ctrl_level && !(v & VIC_START))) {
             isp_vic_stop(s, vic);
         }
         if (v & VIC_START) {
