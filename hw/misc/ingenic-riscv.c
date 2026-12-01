@@ -42,7 +42,13 @@
  * bit. Linux sets bit 0 of the mailbox (0x08), which is the core's software
  * interrupt until the core clears it, and waits for the core's 1 in 0x0c.
  * 0x10 and 0x14 count at 700 MHz, 64 bits (the firmware's delays count
- * 700000 a millisecond). Its clock is not gated.
+ * 700000 a millisecond). The CPM's CLKGR0 bit 26 gates the block: a T23N
+ * reads 1 at 0x04 with it set, whatever was written there. The model reads
+ * 1 at every word then and keeps no write, as the T23's gated IVDC does;
+ * the other words and the writes are not measured, nor whether the core
+ * stops, and the model's runs on. The vendor loader opens bit 28 before it
+ * releases the core (reset: 26 open, 28 shut); nothing measured depends on
+ * it.
  *
  * The T32's and T33's core ("model" t32), Victory0 as the T23's is, has
  * its block at 0x12220000 and 64 KiB of SRAM below it, and runs from DDR:
@@ -338,7 +344,9 @@ static void riscv_clock(void *opaque, int n, int level)
 
     if (s->clock != !!level) {
         s->clock = level;
-        link_send(s, IRL_CLOCK, 0, 0, s->clock, -1);
+        if (!s->t23) {
+            link_send(s, IRL_CLOCK, 0, 0, s->clock, -1);
+        }
     }
 }
 
@@ -489,7 +497,9 @@ static MemTxResult riscv_ctrl_read(void *opaque, hwaddr offset,
     if (s->t41) {
         offset = riscv41_reg(offset);
     }
-    if (!s->t23 && !s->t41 && !s->clock) {
+    if (s->t23 && !s->clock) {
+        *data = 1;
+    } else if (!s->t23 && !s->t41 && !s->clock) {
         *data = 0;
     } else if (s->t41 && offset >= 0x80) {
         *data = RV41_PMA_REST;
@@ -536,7 +546,7 @@ static MemTxResult riscv_ctrl_write(void *opaque, hwaddr offset,
             value &= RV41_PMA_CFG_MASK;
         }
     }
-    if (!s->t23 && !s->t41 && !s->clock) {
+    if (!s->t41 && !s->clock) {
         return MEMTX_OK;
     }
     s->regs[offset / 4] = value;
@@ -652,7 +662,7 @@ static void link_hello(IngenicRiscvState *s, uint32_t version)
             link_send(s, IRL_IRQ, i, 0, 1, -1);
         }
     }
-    link_send(s, IRL_CLOCK, 0, 0, s->clock, -1);
+    link_send(s, IRL_CLOCK, 0, 0, s->t23 || s->clock, -1);
     riscv_send_count(s);
     link_send(s, IRL_RUN, riscv_boot(s), 0, s->running, -1);
 }

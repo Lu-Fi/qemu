@@ -1986,6 +1986,9 @@ static void ingenic_t31_realize(DeviceState *dev, Error **errp)
         if (fam_id == 0x0023) {
             sysbus_mmio_map_overlap(SYS_BUS_DEVICE(&s->riscv), 1,
                                     0x12220000, 1);
+            /* CLKGR0 bit 26 gates the block, as on the T31 */
+            qdev_connect_gpio_out_named(DEVICE(&s->cpm), "riscv-clock", 0,
+                qdev_get_gpio_in_named(DEVICE(&s->riscv), "clock", 0));
         } else if (fam_id == 0x0021) {
             sysbus_mmio_map_overlap(SYS_BUS_DEVICE(&s->riscv), 0,
                                     0x12210000, 1);
