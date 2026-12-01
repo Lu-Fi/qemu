@@ -1262,7 +1262,9 @@ Their own firmware runs from flash, which is what their IoT drivers
 granted: nothing is downloaded, four messages the driver drops come
 first, and the host hands the firmware an SSID and a key in a join
 request and hears the outcome in an event, scans and checks its
-keep-alive the same way. A 6041 whose driver does download firmware (the
+keep-alive the same way. Two requests the firmware takes without an
+answer, and so does the model: the host's word that its network is up
+(0x3d) and data for the firmware's application (0x28). A 6041 whose driver does download firmware (the
 60xx one) gets the 60xx model's dialect instead; the chip tells by the
 download. The 6441 adds the MCU of a battery camera: `chardev=` is the
 UART it reports on (0x7b frames: PIR motion, the charger, a power info
