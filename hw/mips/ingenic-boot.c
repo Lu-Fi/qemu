@@ -18,6 +18,7 @@
 #include "qemu/units.h"
 #include "qemu/bswap.h"
 #include "qapi/error.h"
+#include "qemu/ctype.h"
 #include "qemu/cutils.h"
 #include "qemu/error-report.h"
 #include "hw/core/loader.h"
@@ -25,6 +26,9 @@
 #include "hw/misc/ingenic-nemc.h"
 #include "system/address-spaces.h"
 #include "system/block-backend.h"
+#include "system/blockdev.h"
+#include "hw/core/irq.h"
+#include "hw/core/qdev.h"
 #include "system/reset.h"
 #include "system/system.h"
 #include <zlib.h>
@@ -539,4 +543,34 @@ void ingenic_bus_floor(Object *owner, hwaddr base)
     memory_region_init_io(mr, owner, &ingenic_bus_floor_ops, NULL,
                           "ingenic-bus-floor", 0x100000000ULL - base);
     memory_region_add_subregion_overlap(get_system_memory(), base, mr, -100);
+}
+
+bool ingenic_sd_cd_connect(DeviceState *slot, DeviceState *gpio,
+                           const char *pin, int ref, Error **errp)
+{
+    unsigned pins = object_property_get_uint(OBJECT(gpio), "nr-ports",
+                                             &error_abort) * 32;
+    int n;
+
+    if (!pin || !pin[0] || !strcmp(pin, "auto")) {
+        n = drive_get(IF_SD, 0, 0) ? ref : -1;
+    } else if (!strcmp(pin, "none") || !strcmp(pin, "-1")) {
+        n = -1;
+    } else if (qemu_toupper(pin[0]) == 'P' && pin[1] &&
+               qemu_strtoi(pin + 2, NULL, 10, &n) == 0 && n >= 0 && n < 32) {
+        n += (qemu_toupper(pin[1]) - 'A') * 32;
+    } else if (qemu_strtoi(pin, NULL, 0, &n) < 0) {
+        error_setg(errp, "sd-cd: '%s' is not a pin (59, PB27), none or auto",
+                   pin);
+        return false;
+    }
+    if (n < -1 || n >= (int)pins) {
+        error_setg(errp, "sd-cd: no GPIO %s", pin);
+        return false;
+    }
+    if (n >= 0) {
+        qdev_connect_gpio_out_named(slot, "card-detect", 0,
+            qemu_irq_invert(qdev_get_gpio_in_named(gpio, "pull", n)));
+    }
+    return true;
 }

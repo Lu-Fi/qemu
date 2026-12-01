@@ -69,4 +69,15 @@ void ingenic_boot_rom_flash_left(hwaddr gpio, uint32_t stride,
 bool ingenic_bootrom_init(MemoryRegion *rom, Object *owner, const char *name,
                           uint64_t size, bool bank0, Error **errp);
 
+/*
+ * Wire the switch of the first card slot (@slot's "card-detect") to the
+ * board's card-detect GPIO, which it holds low while a card is in. @pin is
+ * the sd-cd property: a pin by number or name (59, PB27), "none" for no
+ * pin, and unset or "auto" for @ref, the pin of the part's reference
+ * board, on a machine that has a card drive (-drive if=sd). Without the
+ * drive the board has no socket, and nothing holds or drives the pin.
+ */
+bool ingenic_sd_cd_connect(DeviceState *slot, DeviceState *gpio,
+                           const char *pin, int ref, Error **errp);
+
 #endif

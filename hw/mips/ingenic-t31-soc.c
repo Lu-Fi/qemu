@@ -2456,22 +2456,23 @@ static void ingenic_t31_realize(DeviceState *dev, Error **errp)
     /*
      * The board's card-detect GPIO, held low while the first slot has a
      * card: a card inserted or ejected (-drive if=sd, the monitor's eject
-     * and change) moves it, as a socket's switch does
+     * and change) moves it, as a socket's switch does. The vendor kernels'
+     * reference boards, whose pin a stock kernel waits on unless its
+     * camera moved it: PB27 on Mango (T10), Bull (T20), Pike (T23), Monkey
+     * (T30) and Swan (T31), PB20 on Turkey (T21), PB28 on Goat (T32, T33)
      */
-    if (s->sd_cd >= 0) {
+    {
         const T31Variant *v = (const T31Variant *)s->variant;
-        uint32_t cpufam = v ? (v->cpuid >> 12) & 0xFFFF : 0x0031;
-        DeviceState *slot = cpufam == 0x0032 || cpufam == 0x0033
-                            ? DEVICE(&s->sdhci[0]) : DEVICE(&s->msc[0]);
+        uint32_t fam = ingenic_t31_family_bit(v ? v->cpuid : 0x10031003);
+        bool sdhci = fam & (FAM_T32 | FAM_T33);
 
-        if (s->sd_cd >= object_property_get_uint(OBJECT(&s->gpio), "nr-ports",
-                                                 &error_abort) * 32) {
-            error_setg(errp, "sd-cd: no GPIO %d", s->sd_cd);
+        if (!ingenic_sd_cd_connect(sdhci ? DEVICE(&s->sdhci[0])
+                                         : DEVICE(&s->msc[0]),
+                                   DEVICE(&s->gpio), s->sd_cd,
+                                   sdhci ? 60 : fam & FAM_T21 ? 52 : 59,
+                                   errp)) {
             return;
         }
-        qdev_connect_gpio_out_named(slot, "card-detect", 0,
-            qemu_irq_invert(qdev_get_gpio_in_named(DEVICE(&s->gpio), "pull",
-                                                   s->sd_cd)));
     }
 
     /*
@@ -3166,7 +3167,7 @@ static const Property ingenic_t31_props[] = {
     DEFINE_PROP_STRING("efuse-file", IngenicT31State, efuse_file),
     DEFINE_PROP_STRING("efuse-fdekey", IngenicT31State, efuse_fdekey_hex),
     DEFINE_PROP_INT32("mipi-switch", IngenicT31State, mipi_switch[0], -1),
-    DEFINE_PROP_INT32("sd-cd", IngenicT31State, sd_cd, -1),
+    DEFINE_PROP_STRING("sd-cd", IngenicT31State, sd_cd),
     DEFINE_PROP_INT32("mipi-switch2", IngenicT31State, mipi_switch[1], -1),
 };
 

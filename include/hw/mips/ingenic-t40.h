@@ -233,7 +233,7 @@ struct IngenicT40State {
     uint32_t efuse_chipid[3];
     uint32_t efuse_dump[64];
     unsigned efuse_dump_words;
-    int32_t sd_cd;              /* the card-detect GPIO, or -1 */
+    char *sd_cd;                /* sd-cd: the card-detect GPIO */
     uint32_t efuse_ctrl;        /* reg 0x000, its bits that read back */
     uint32_t efuse_state;       /* reg 0x008 bit 0: a read is done */
     uint32_t efuse_data;        /* reg 0x00c, from the last read */

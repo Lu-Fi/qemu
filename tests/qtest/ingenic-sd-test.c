@@ -1,9 +1,12 @@
 /*
  * QTest testcase for the Ingenic SD slot's card-detect GPIO
  *
- * With sd-cd naming the board's card-detect GPIO, the pin reads low while
- * the first slot holds a card and high once it is ejected, as a socket's
- * switch drives it, on the MSC (T20, T21) and on the SDHCI (T32, T41).
+ * A machine with a card drive holds its reference board's card-detect GPIO
+ * low while the first slot has a card and lets it go high once the card is
+ * ejected, as a socket's switch drives it, on the MSC (T10 to T31) and on
+ * the SDHCI (T32, T33, T40, T41, A1). sd-cd moves the switch to another
+ * pin, by number or by name, and the reference pin then stays high; none
+ * leaves every pin alone, as does a machine without a card drive.
  * The SDHCI's read-only registers read as a T32LQ, T41NQ or A1N reads
  * them: its capabilities, preset values and version 4.20, with the host
  * regulator voltage stable. No pin reaches the SDHCI's own card-detect
@@ -27,55 +30,118 @@ typedef struct {
     const char *machine;
     const char *soc;            /* the device with the sd-cd property */
     uint32_t stride;            /* between GPIO ports */
-    int pin;
+    int ref;                    /* the reference board's pin */
+    int alt;                    /* another board's */
 } SdCase;
 
 static const SdCase cases[] = {
-    { "ingenic-t20", "ingenic-t31", 0x100, 43 },
-    { "ingenic-t21", "ingenic-t31", 0x1000, 52 },
-    { "ingenic-t32", "ingenic-t31", 0x1000, 60 },
-    { "ingenic-t41", "ingenic-t40", 0x1000, 59 },
+    { "ingenic-t10", "ingenic-t31", 0x100, 59, 43 },
+    { "ingenic-t20", "ingenic-t31", 0x100, 59, 43 },
+    { "ingenic-t21", "ingenic-t31", 0x1000, 52, 59 },
+    { "ingenic-t23", "ingenic-t31", 0x1000, 59, 61 },
+    { "ingenic-t30", "ingenic-t31", 0x1000, 59, 43 },
+    { "ingenic-t31", "ingenic-t31", 0x1000, 59, 49 },
+    { "ingenic-t32", "ingenic-t31", 0x1000, 60, 42 },
+    { "ingenic-t33", "ingenic-t31", 0x1000, 60, 47 },
+    { "ingenic-t40", "ingenic-t40", 0x1000, 70, 112 },
+    { "ingenic-t41", "ingenic-t40", 0x1000, 59, 58 },
+    { "ingenic-a1", "ingenic-a1", 0x1000, 75, 56 },
 };
 
-static bool pin_high(QTestState *qts, const SdCase *c)
+static bool pin_high(QTestState *qts, const SdCase *c, int pin)
 {
-    return qtest_readl(qts, GPIO + (c->pin / 32) * c->stride) &
-           (1u << (c->pin % 32));
+    return qtest_readl(qts, GPIO + (pin / 32) * c->stride) &
+           (1u << (pin % 32));
 }
 
-static void test_card_detect(const void *data)
+static char *card_file(void)
 {
-    const SdCase *c = data;
-    g_autofree char *path = NULL;
+    char *path = NULL;
     int fd = g_file_open_tmp("ingenic-sd-XXXXXX", &path, NULL);
-    QTestState *qts;
 
     g_assert(fd >= 0);
     g_assert(ftruncate(fd, 4 * 1024 * 1024) == 0);
     close(fd);
+    return path;
+}
 
-    qts = qtest_initf("-machine %s -global %s.sd-cd=%d "
-                      "-drive file=%s,if=sd,format=raw",
-                      c->machine, c->soc, c->pin, path);
-    g_assert_false(pin_high(qts, c));
+/* The card is ejected and put back: @pin follows, @quiet stays high */
+static void card_cycle(QTestState *qts, const SdCase *c, const char *path,
+                       int pin, int quiet)
+{
+    g_assert_false(pin_high(qts, c, pin));
+    g_assert_true(pin_high(qts, c, quiet));
     qtest_qmp_assert_success(qts, "{'execute': 'eject', 'arguments': "
                              "{'device': 'sd0', 'force': true}}");
-    g_assert_true(pin_high(qts, c));
+    g_assert_true(pin_high(qts, c, pin));
+    g_assert_true(pin_high(qts, c, quiet));
     qtest_qmp_assert_success(qts, "{'execute': 'blockdev-change-medium', "
                              "'arguments': {'device': 'sd0', "
                              "'filename': %s, 'format': 'raw'}}", path);
-    g_assert_false(pin_high(qts, c));
+    g_assert_false(pin_high(qts, c, pin));
+    g_assert_true(pin_high(qts, c, quiet));
+    /* a reset does not reach the socket */
+    qtest_system_reset(qts);
+    g_assert_false(pin_high(qts, c, pin));
+}
+
+static void test_default(const void *data)
+{
+    const SdCase *c = data;
+    g_autofree char *path = card_file();
+    QTestState *qts = qtest_initf("-machine %s "
+                                  "-drive file=%s,if=sd,format=raw",
+                                  c->machine, path);
+
+    card_cycle(qts, c, path, c->ref, c->alt);
     qtest_quit(qts);
     unlink(path);
 }
 
+static void test_override(const void *data)
+{
+    const SdCase *c = data;
+    g_autofree char *path = card_file();
+    QTestState *qts = qtest_initf("-machine %s -global %s.sd-cd=%d "
+                                  "-drive file=%s,if=sd,format=raw",
+                                  c->machine, c->soc, c->alt, path);
+
+    card_cycle(qts, c, path, c->alt, c->ref);
+    qtest_quit(qts);
+
+    qts = qtest_initf("-machine %s -global %s.sd-cd=p%c%d "
+                      "-drive file=%s,if=sd,format=raw",
+                      c->machine, c->soc, 'a' + c->alt / 32, c->alt % 32,
+                      path);
+    card_cycle(qts, c, path, c->alt, c->ref);
+    qtest_quit(qts);
+    unlink(path);
+}
+
+static void test_none(const void *data)
+{
+    const SdCase *c = data;
+    g_autofree char *path = card_file();
+    QTestState *qts = qtest_initf("-machine %s -global %s.sd-cd=none "
+                                  "-drive file=%s,if=sd,format=raw",
+                                  c->machine, c->soc, path);
+
+    g_assert_true(pin_high(qts, c, c->ref));
+    qtest_quit(qts);
+    unlink(path);
+}
+
+/* No card drive: no socket, with or without a pin named */
 static void test_no_card(const void *data)
 {
     const SdCase *c = data;
-    QTestState *qts = qtest_initf("-machine %s -global %s.sd-cd=%d",
-                                  c->machine, c->soc, c->pin);
+    QTestState *qts = qtest_initf("-machine %s", c->machine);
 
-    g_assert_true(pin_high(qts, c));
+    g_assert_true(pin_high(qts, c, c->ref));
+    qtest_quit(qts);
+    qts = qtest_initf("-machine %s -global %s.sd-cd=%d",
+                      c->machine, c->soc, c->alt);
+    g_assert_true(pin_high(qts, c, c->alt));
     qtest_quit(qts);
 }
 
@@ -151,13 +217,23 @@ int main(int argc, char **argv)
     g_test_init(&argc, &argv, NULL);
 
     for (int i = 0; i < ARRAY_SIZE(cases); i++) {
-        g_autofree char *with = g_strdup_printf("ingenic-sd/card-detect/%s",
-                                                cases[i].machine);
-        g_autofree char *without = g_strdup_printf("ingenic-sd/no-card/%s",
-                                                   cases[i].machine);
+        static const struct {
+            const char *name;
+            GTestDataFunc fn;
+        } tests[] = {
+            { "card-detect", test_default },
+            { "override", test_override },
+            { "none", test_none },
+            { "no-card", test_no_card },
+        };
 
-        qtest_add_data_func(with, &cases[i], test_card_detect);
-        qtest_add_data_func(without, &cases[i], test_no_card);
+        for (int j = 0; j < ARRAY_SIZE(tests); j++) {
+            g_autofree char *name = g_strdup_printf("ingenic-sd/%s/%s",
+                                                    tests[j].name,
+                                                    cases[i].machine + 8);
+
+            qtest_add_data_func(name, &cases[i], tests[j].fn);
+        }
     }
     qtest_add_data_func("ingenic-sd/sdhci-ids/t32", "ingenic-t32",
                         test_sdhci_ids);
