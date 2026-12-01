@@ -266,7 +266,7 @@ static const EfuseCase cases[] = {
         .props = "-global ingenic-t31.efuse-chipid=" BENCH_ID,
         .mode = BY_WORD, .nwords = 24,
         .window = { BENCH0, BENCH1, BENCH2, [4] = 0x01000000,
-                    [5] = 0x40000000, [13] = BENCH_SIGN, [14] = 0x77770000 },
+                    [5] = 0x40000000, [13] = BENCH_SIGN, [14] = 0x77771111 },
         .ctrl_mask = 0x03e00000, .addr_bits = 5, .state_hi = 0x100,
         .latches = true, .ctrl_boot = 0, .latch_word = 0,
     }, {
