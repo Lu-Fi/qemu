@@ -1260,6 +1260,64 @@ static void test_engine_f_line_keeps_program(void)
     nn_pairs_check(g, want, 4);
 }
 
+/*
+ * 0x48 and 0x49 order QSUM's output: nibble k names the pixel that place k
+ * of the 8 takes. Venus 0.1.2.5 sets 0x5410 and 0x7632 for a layer with
+ * 8-bit outputs and no table (the 3x3 convolution before a residual add of
+ * its ReLU6 YOLOv5n) and takes the 4 reads as pixels 0-1 of the tile's two
+ * rows, then pixels 2-3: with that the network's heads are a T41NQ's byte
+ * for byte (issue 76). Marker pixels on lines 0 and 1, identity weights, B
+ * 0 and T 1: the channel of 132 in a place names the pixel there.
+ */
+static void nn_out_order(uint16_t r48, uint16_t r49, const uint8_t *want)
+{
+    static const uint16_t one[] = { 0x801 };
+    NnProg *g = nn_pairs_start(0, one, 1, 4);
+    g_autofree uint8_t *out = NULL;
+    uint8_t bt[256] = { 0 };
+
+    for (unsigned i = 0; i < 4; i++) {
+        nn_marker(g, i * 2);
+    }
+    for (unsigned i = 0; i < 32; i++) {
+        stl_le_p(&bt[128 + 4 * i], 1);
+    }
+    add_word(g, NN_RWR, 0x5e, 0);
+    for (unsigned i = 0; i < 4; i++) {
+        memcpy(add(g, NN_DWR, 0x40)->data, &bt[64 * i], 64);
+    }
+    add_word(g, NN_RWR, 0x43, 0);
+    add_word(g, NN_RWR, 0x44, 3);
+    add_word(g, NN_RWR, 0x48, r48);
+    add_word(g, NN_RWR, 0x49, r49);
+    add_word(g, NN_RWR, 0x29, 0);
+    add_word(g, NN_RWR, 0x2b, 0);
+    add_word(g, NN_RWR, 0x30, 0);
+    add_word(g, NN_RWR, 0x42, 0);
+    add_word(g, NN_MAC, 0, 0);
+    add(g, NN_CMD, 0x84);
+    add(g, NN_CMD, 0x8b);
+    for (unsigned i = 0; i < 4; i++) {
+        add(g, NN_DRD, 0x20);
+    }
+    out = nn_read_on("ingenic-t41", g, 256);
+    for (unsigned k = 0; k < 8; k++) {
+        for (unsigned ch = 0; ch < 32; ch++) {
+            g_assert_cmpuint(out[k * 32 + ch], ==, ch == want[k] ? 132 : 128);
+        }
+    }
+    g_free(g);
+}
+
+static void test_engine_out_order(void)
+{
+    static const uint8_t reset[8] = { 0, 1, 2, 3, 4, 5, 6, 7 };
+    static const uint8_t venus[8] = { 0, 1, 4, 5, 2, 3, 6, 7 };
+
+    nn_out_order(0x3210, 0x7654, reset);
+    nn_out_order(0x5410, 0x7632, venus);
+}
+
 static void test_engine_w_wrap(void)
 {
     static const uint16_t regs[][2] = {
@@ -1348,5 +1406,6 @@ int main(int argc, char **argv)
     qtest_add_func("ingenic/nna/engine/f-pairs", test_engine_f_pairs);
     qtest_add_func("ingenic/nna/engine/f-line-keeps-program",
                    test_engine_f_line_keeps_program);
+    qtest_add_func("ingenic/nna/engine/out-order", test_engine_out_order);
     return g_test_run();
 }

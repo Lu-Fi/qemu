@@ -72,8 +72,12 @@
  *     T's low 26 bits, plus
  *     half the range, clamped to obits (2 * 0x44 + 2). The shift counts
  *     the sum in half weights, as msf_mode 1 and 3 keep it: in modes 0 and
- *     2 it is one more, while NNDRD reads the sum as it is. Bits 7:5 move the
- *     tile: 5 down a MAC's rows, 7 back, 6 back and right a block.
+ *     2 it is one more, while NNDRD reads the sum as it is. The 8 pixels
+ *     come out in the order of 0x48's and 0x49's nibbles, lowest first: the
+ *     pixel each place takes (Venus 0.1.2.5 sets 0x5410, 0x7632 for 8-bit
+ *     outputs with no table and reads rows 0 and 1 in turn, 2 pixels a
+ *     time; its ReLU6 YOLOv5n's heads are a T41NQ's with it). Bits 7:5 move
+ *     the tile: 5 down a MAC's rows, 7 back, 6 back and right a block.
  *   NNDRD 0x20 reads the QSUM output, 0x00-0x0f the copied sums.
  * The T40's engine ("t40") is the same instructions on other rules, each a
  * T40XP's on every layer of Ingenic's yolov5s sample and on streams of our
@@ -90,8 +94,9 @@
  *   NNDRD 0x00-0x07 (and 0x08-0x0f again) read the 128 sums. The CPU
  *     quantizes them; QSUM is not used.
  * Not modelled yet: on the T40, data other than 8 bits and what QSUM and
- * the register reads do; on both, 2- and 16-bit data, the output pixel
- * order (0x48, 0x49), WFCW's invert-MSB bit, the lines a T41's port writes
+ * the register reads do; on both, 2- and 16-bit data, bit 3 of an output
+ * order nibble (0x48, 0x49) and whether the order also holds for the sums
+ * NNDRD 0x00-0x0f read, WFCW's invert-MSB bit, the lines a T41's port writes
  * with no WFCW program (0x5a = 0: they depend on earlier F writes, and a
  * lone write can hang a T41NQ; logged as a guest error), what the registers
  * read back beyond what was written to them, the output a NNDRD reads before
@@ -579,7 +584,9 @@ static void nn_qsum(IngenicNnaState *s)
     o = &s->out[s->out_len];
     memset(o, 0, len);
     for (unsigned i = 0; i < 256; i++) {
-        int64_t r = s->ocb[i] * (1 << sh) + s->bt[i % 32];
+        /* 0x48 and 0x49: the pixel each of the 8 output places takes */
+        unsigned px = extract32(s->reg[0x48 + i / 128], i / 32 % 4 * 4, 3);
+        int64_t r = s->ocb[px * 32 + i % 32] * (1 << sh) + s->bt[i % 32];
         uint8_t q;
 
         if (!s->t40) {
