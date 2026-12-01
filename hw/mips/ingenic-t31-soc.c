@@ -178,8 +178,9 @@ static const T31Variant t31_variants[] = {
       ((74 << 20) | (1 << 14) | (1 << 11) | (2 << 5)) | PLL_ON_EN, 0x07c0882d,
       64, 32, 128 }, /*  900/1000 */
     /*
-     * T23 family (cpuid 0x10023003, type1 0x11111111 on a T23N and
-     * 0x33331111 on a T23DL, InnoSilicon DDR PHY like T31)
+     * T23 family (cpuid 0x10023003, type1 0x11111111 on a T23N,
+     * 0x33331111 on a T23DL and 0x77771111 on a T23ZN, InnoSilicon DDR PHY
+     * like T31)
      */
     { "t23n", 0x10023003, 0x11111111, 0, MNOD(297, 3, 2, 1), MNOD(100, 1, 2, 1),
       64, 16, 64, T31_NO_COP2 }, /* 1188/600 */
@@ -187,7 +188,7 @@ static const T31Variant t31_variants[] = {
       128, 16, 64, T31_NO_COP2 }, /* 1188/600 */
     { "t23dl", 0x10023003, 0x33331111, 0, MNOD(297, 3, 2, 1),
       MNOD(100, 1, 2, 1), 32, 16, 64, T31_NO_COP2 }, /* 1188/600 */
-    { "t23zn", 0x10023003, 0x77770000, 0, MNOD(125, 1, 3, 1),
+    { "t23zn", 0x10023003, 0x77771111, 0, MNOD(125, 1, 3, 1),
       MNOD(125, 1, 3, 1), 64, 16, 64, T31_NO_COP2 }, /* 1000/500 */
     { "t23dn", 0x10023003, 0x55550000, 0, MNOD(125, 1, 3, 1),
       MNOD(125, 1, 3, 1), 64, 16, 64, T31_NO_COP2 }, /* 1000/500 */
