@@ -12,6 +12,8 @@ on:
 # it over a UNIX socket, and the ATBM6461) and qemu-system-nds32 (the
 # ATBM6441) for all but Windows.
 # Both Linux jobs run the Ingenic qtests; x86_64 also checks the device pages.
+# A further job builds qemu-system-mipsel for WebAssembly (wasm64) in the
+# tree's Emscripten container; it gates nothing.
 # ccache is enabled and persisted across runs via actions/cache@v5.
 
 env:
@@ -394,6 +396,50 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: qemu-system-mipsel-windows-x86_64
+          path: dist/
+
+  wasm:
+    name: WebAssembly (wasm64, not gating)
+    # The browser build's core. Nothing may wait on this job: it is in no
+    # `needs:` list and its failure does not fail the run, so neither a
+    # missing runner nor a WebAssembly break holds a release back. The
+    # artifact's name keeps it out of the release's qemu-system-mipsel-*
+    # bundles.
+    runs-on: ubuntu-26.04
+    continue-on-error: true
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Build the Emscripten container (zlib, libffi, pixman, GMP, glib)
+        run: |
+          docker build -t qemu-wasm64 \
+            -f tests/docker/dockerfiles/emsdk-wasm64-cross.docker \
+            tests/docker/dockerfiles
+
+      - name: Configure and build
+        run: |
+          mkdir build-wasm emcache
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -e HOME=/tmp -e EM_CACHE=/emcache \
+            -v "$PWD:/src" -v "$PWD/build-wasm:/build" \
+            -v "$PWD/emcache:/emcache" -w /build qemu-wasm64 sh -ec '
+              emconfigure /src/configure --cpu=wasm64 --static \
+                --target-list=${{ env.TARGET }} \
+                --disable-docs --disable-tools --disable-plugins \
+                --disable-werror
+              ninja qemu-system-mipsel.js'
+
+      - name: Stage artifacts
+        run: |
+          mkdir -p dist
+          cp build-wasm/qemu-system-mipsel.js build-wasm/qemu-system-mipsel.wasm dist/
+          (cd dist && sha256sum qemu-system-mipsel.js qemu-system-mipsel.wasm > SHA256SUMS)
+          ls -la dist/
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wasm64-qemu-system-mipsel
           path: dist/
 
   distros:
