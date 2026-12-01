@@ -44,6 +44,9 @@ atbm_hera_lmac_wake(unsigned count) "a frame wakes the chip (%u)"
 
 # atbm-rtos.c
 atbm_rtos_cmd(uint32_t id, uint32_t len, uint32_t val, bool crc_ok) "command 0x%02x payload %u, first word 0x%08x, crc %d"
+atbm_rtos_wdt_arm(uint32_t ms) "the watchdog runs, %u ms"
+atbm_rtos_wdt_stop(int64_t left) "the watchdog is stopped %" PRId64 " ms before it expires"
+atbm_rtos_wdt_expire(uint32_t ms) "the watchdog expired after %u ms: the chip restarts"
 atbm_rtos_reply(uint32_t id, size_t len, uint32_t val) "command 0x%02x answers %zu bytes, first word 0x%08x"
 
 # atbm-mcu.c

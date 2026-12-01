@@ -1293,12 +1293,33 @@ command rather than over a UART. The command carries what the camera's
 librtos library packs: a magic, the command id, a CRC and the payload.
 What the model answers: the version (`qemu`), `battery=`, `battery-mv=`
 and `charging=` as the battery status, the settings the camera writes
-(PIR, detect range, watchdog, RTC mode, upgrade interval, firmware
-date) read back where the firmware reads them, and success to the rest.
+(PIR, detect range, RTC mode, upgrade interval, firmware date) read back
+where the firmware reads them, and success to the rest.
 A connect command (`wifi_connect` in the camera's `mcu_test`) joins the
 `ssid` network the way the IoT firmware's join does. The driver reads no
 chip version; the model has a stock 6461's, 0xb3. The SDIO ID is the
 6441's, which its driver accepts along with every other.
+
+The RTOS has the camera's master watchdog, as the stock firmware (1.0.6u7)
+has it: a 12 s timer that starts when the chip switches the SoC's supply
+on, which is the machine's start here. Command 0x13 (`mcu_test
+--wdt_disable`, thingino's `z7682_disable_wdt`) stops it, 0x12 starts it
+over, 0x14 gives a period in seconds and 0x15 feeds a running one. Nothing
+else does: the chip does not notice the SoC reboot, so a watchdog that was
+stopped stays stopped and a running one keeps its deadline across a reset
+of the machine. When it expires the firmware reboots the whole chip, the
+SoC loses its supply with it and both start over with the watchdog armed
+again; the model resets the machine at the expiry (a camera gets about
+0.6 s more and then a second or two without power). `mcu-wdt-ms=` is the
+period at the chip's start (12000; 0 is no watchdog), and
+`on-chip-reset=ignore` leaves the SoC running, as one fed from elsewhere
+does: it finds the firmware restarted, the interface's registers reset and
+a new startup indication (`soc-reset` is the default). The timer runs on
+the virtual clock, so it stops with the machine; a guest that never sends
+0x13 (U-Boot's prompt, a failsafe shell, a kernel without the driver) is
+reset every 12 s as the camera is, and `mcu-wdt-ms=0` is for those. The
+real firmware on `-M atbm6461` does the same through its link
+(`atbm-hera-link-sdio`'s `on-chip-reset=`).
 
 The RTL8192FS's efuse holds the device's `mac`; its driver turns down a
 locally administered address, QEMU's default 52:54:00 one among them,

@@ -18,6 +18,7 @@
 #include "hw/core/qdev-properties.h"
 #include "hw/core/qdev-properties-system.h"
 #include "migration/vmstate.h"
+#include "system/runstate.h"
 #include "atbm-wifi.h"
 #include "trace.h"
 
@@ -120,6 +121,9 @@ struct AtbmSdioState {
 
     AtbmCore core;
     uint32_t reg[HIF_NREGS];
+    /* "ignore" or "soc-reset": what the 6461's own reboot does to the SoC */
+    char *on_chip_reset;
+    bool soc_reset;
 };
 
 static void atbm_sdio_update_irq(AtbmCore *c)
@@ -330,6 +334,26 @@ static void atbm_sdio_io_reset(SDIOCard *card)
     atbm_sdio_update_irq(&s->core);
 }
 
+/*
+ * The 6461's RTOS rebooted the chip (its master watchdog). On the camera
+ * the pad that holds the SoC's supply falls with the chip, so the SoC
+ * starts over too, which resets this card with the rest. A SoC that keeps
+ * its power sees the firmware start again: the interface's registers at
+ * their reset values and a new startup indication.
+ */
+static void atbm_sdio_chip_reset(AtbmCore *c)
+{
+    AtbmSdioState *s = container_of(c, AtbmSdioState, core);
+
+    if (s->soc_reset) {
+        qemu_system_reset_request(SHUTDOWN_CAUSE_GUEST_RESET);
+        return;
+    }
+    memset(s->reg, 0, sizeof(s->reg));
+    atbm_core_hold(c);
+    atbm_sdio_power_on(s);
+}
+
 /* Power on */
 static void atbm_sdio_reset_hold(Object *obj, ResetType type)
 {
@@ -347,9 +371,19 @@ static void atbm_sdio_realize(DeviceState *dev, Error **errp)
 {
     AtbmSdioState *s = ATBM_SDIO(dev);
 
+    if (!s->on_chip_reset || !strcmp(s->on_chip_reset, "soc-reset")) {
+        s->soc_reset = true;
+    } else if (strcmp(s->on_chip_reset, "ignore")) {
+        error_setg(errp, "\"on-chip-reset\" is ignore or soc-reset, not "
+                   "\"%s\"", s->on_chip_reset);
+        return;
+    }
     if (atbm_core_realize(&s->core, errp)) {
         if (s->core.mcu) {
             atbm_mcu_realize(&s->core);
+        }
+        if (s->core.rtos) {
+            atbm_rtos_boot(&s->core);
         }
         atbm_sdio_power_on(s);
     }
@@ -372,6 +406,7 @@ static void atbm_sdio_init(Object *obj)
 
     s->core.dev = DEVICE(obj);
     s->core.notify = atbm_sdio_update_irq;
+    s->core.chip_reset = atbm_sdio_chip_reset;
     s->core.chip_id = chip->chip_id;
     s->core.wifi6 = chip->wifi6;
     s->core.excap = chip->excap;
@@ -404,6 +439,9 @@ static const Property atbm_sdio_props[] = {
     DEFINE_PROP_UINT8("battery", AtbmSdioState, core.battery, 100),
     DEFINE_PROP_UINT16("battery-mv", AtbmSdioState, core.battery_mv, 4100),
     DEFINE_PROP_BOOL("charging", AtbmSdioState, core.charging, false),
+    /* the 6461's master watchdog: its period, and what its expiry does */
+    DEFINE_PROP_UINT32("mcu-wdt-ms", AtbmSdioState, core.mcu_wdt_ms, 12000),
+    DEFINE_PROP_STRING("on-chip-reset", AtbmSdioState, on_chip_reset),
 };
 
 static const VMStateDescription atbm_sdio_vmstate = {

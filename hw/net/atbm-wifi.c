@@ -759,6 +759,7 @@ void atbm_core_init(AtbmCore *c)
     g_queue_init(&c->out);
     c->ap_if = -1;
     atbm_iot_init(c);
+    atbm_rtos_init(c);
 }
 
 bool atbm_core_realize(AtbmCore *c, Error **errp)
@@ -803,6 +804,7 @@ void atbm_core_finalize(AtbmCore *c)
     timer_free(c->boot);
     timer_free(c->scan);
     atbm_iot_finalize(c);
+    atbm_rtos_finalize(c);
     while ((m = g_queue_pop_head(&c->out))) {
         g_byte_array_unref(m);
     }
