@@ -153,6 +153,17 @@ binaries, covers video, audio, SPI NOR and NAND, the test inputs
 trace events (``-trace 'ingenic_isp_*'``, read with ``isp-trace.py``)
 and Wi-Fi in detail.
 
+``-drive file=card.img,format=raw,if=sd`` puts an SD card in the first
+slot. A vendor kernel looks for a card only when the socket's switch
+holds its board's card-detect GPIO low, so a machine with a card drive
+wires the switch to the pin of the part's reference board: PB27 on the
+T10, T20, T23, T30 and T31, PB20 on the T21, PB28 on the T32 and T33, PC6
+on the T40, PB27 on the T41 and PC11 on the A1. A camera whose board has
+the switch elsewhere needs ``-global ingenic-t31.sd-cd=PB29`` (the pin
+by name or as 32 * port + bit; ``ingenic-t40.`` for the T40 and T41,
+``ingenic-a1.`` for the A1), and ``sd-cd=none`` wires it to no pin. The
+pin follows the monitor's ``eject`` and ``change``.
+
 .. _atbm-own-firmware:
 
 ATBM6441 with its own firmware

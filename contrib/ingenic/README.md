@@ -914,20 +914,74 @@ each NAL unit the job walks, the job's stream and output addresses, and
 a CRC of every picture written, luma and chroma, to compare with a host
 decode (`ffmpeg -apply_cropping 0 -f rawvideo`).
 
+## SD card
+
+`-drive file=card.img,format=raw,if=sd` puts a card in the first slot
+(MSC0); a second such drive goes in MSC1. A vendor kernel does not look
+for a card until the socket's switch says one is in: its board data names
+a card-detect GPIO, low while a card is in, and the driver waits on that
+pin. A machine with a card drive wires the switch to the card-detect pin
+of the part's reference board in the vendor kernel, which a stock kernel
+uses unless its camera's board moved the switch:
+
+| Machine | Card-detect pin | Reference board |
+|---|---|---|
+| `ingenic-t10`, `ingenic-t20`, `ingenic-t23`, `ingenic-t30`, `ingenic-t31` | PB27 (59) | Mango, Bull, Pike, Monkey, Swan |
+| `ingenic-t21` | PB20 (52) | Turkey |
+| `ingenic-t32`, `ingenic-t33` | PB28 (60) | Goat |
+| `ingenic-t40` | PC6 (70) | Shark |
+| `ingenic-t41` | PB27 (59) | Marmot (Tomcat has PB26) |
+| `ingenic-a1` | PC11 (75) | Calf |
+
+Many cameras put the switch on another pin, and then the kernel still
+sees no card (`jzmmc_v1.2 jzmmc_v1.2.0: register success!` and no
+`mmc0: new ... card` after it). Name the camera's pin with `sd-cd`, a
+property of the SoC (`ingenic-t31.` for T10 to T33, `ingenic-t40.` for T40
+and T41, `ingenic-a1.`), as a port and bit or as the kernel's GPIO number,
+32 * port + bit:
+
+```bash
+qemu-system-mipsel -M ingenic-t23 ... \
+    -drive file=card.img,format=raw,if=sd \
+    -global ingenic-t31.sd-cd=PB29      # or 61
+```
+
+`sd-cd=none` wires the switch to no pin, for a board without one or one
+whose pin reads high with a card in (set that level with `in-pb`, below);
+`auto`, the default, is the table above. The pin has to be the one the
+guest kernel waits on: a 3.10 kernel has it in its board file
+(`GPIO_MMC_CD_N`), a 4.4 one in its device tree (`ingenic,cd-gpios` of
+`msc0`), thingino in `gpio.mmc_cd` of the camera's `thingino.json`. For a
+stock image without its sources, boot it and ask the GPIO which pins the
+kernel made interrupts of: the card-detect pin is one of the few, on the
+port the board data would have it (port B on most cameras):
+
+```bash
+(qemu) qom-get /machine/soc/gpio int-pb
+536870912                               # 0x20000000: PB29
+```
+
+The switch only pulls the pad low for a guest that reads it: a pin the
+guest drives as an output is not disturbed.
+
+The pin follows the card: the monitor's `eject sd0` lets it go high and
+`change sd0 card.img raw` pulls it low again, which a kernel takes as a
+card removed and inserted. Without a card drive the machine has no socket
+and no pin is wired.
+
 ## Test inputs
 
 Buttons, card-detect switches and light sensors are inputs a test drives
 from outside, through QOM properties of the SoC. `in-pa` to `in-pf` are
 the levels outside drives onto each port's pads, one bit per pin, all
 high (pulled up) until set; a pad set up as a GPIO output reads what it
-drives. A switch that is closed from power-on, such as the card-detect
-switch of a card in its slot, is set with `-global`, so U-Boot sees it
-too; a reset keeps these levels, as it does not reach outside the chip:
+drives. A switch that is closed from power-on, such as a button held
+through the boot, is set with `-global`, so U-Boot sees it too; a reset
+keeps these levels, as it does not reach outside the chip:
 
 ```bash
 qemu-system-mipsel -M ingenic-t41 ... \
-    -drive file=card.img,format=raw,if=sd \
-    -global ingenic-gpio.in-pb=0xfbffffff         # PB26 low: a Wyze Cam v4's card is in
+    -global ingenic-gpio.in-pb=0xf7ffffff         # PB27 low: a reset button held
 ```
 
 A pad's internal pull does not show in what it reads unless the pad is
