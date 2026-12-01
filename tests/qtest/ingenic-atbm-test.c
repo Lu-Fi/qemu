@@ -492,6 +492,45 @@ static void test_join(const void *data)
 }
 
 /*
+ * The firmware reports in once after power. The I/O reset a host starts
+ * its enumeration with (RES, CCCR 0x06 bit 3) does not restart it: what
+ * the host had not read yet is still there, and nothing comes twice. A
+ * machine reset is a power cycle.
+ */
+static void test_startup_once(const void *data)
+{
+    QTestState *qts = qtest_initf("-machine ingenic-t41 "
+                                  "-device %s,bus=msc0", (const char *)data);
+    Msg m;
+
+    sdio_enumerate(qts);
+    irq_enable(qts);
+    qtest_clock_step(qts, 500 * 1000000LL);
+    for (int i = 0; i < 2; i++) {
+        g_assert_true(msg_pop(qts, &m));
+        g_assert_cmphex(m.id, ==, 0);
+    }
+
+    sd_io_direct(qts, true, 0, 0x06, 0x08);
+    sdio_enumerate(qts);
+    irq_enable(qts);
+    qtest_clock_step(qts, 500 * 1000000LL);
+    for (int i = 0; i < 2; i++) {
+        g_assert_true(msg_pop(qts, &m));
+        g_assert_cmphex(m.id, ==, 0);
+    }
+    g_assert_true(msg_pop(qts, &m));
+    g_assert_cmphex(m.id, ==, WSM_STARTUP);
+    g_assert_false(msg_pop(qts, &m));
+
+    qtest_system_reset(qts);
+    sdio_enumerate(qts);
+    irq_enable(qts);
+    iot_startup(qts, &m);
+    qtest_quit(qts);
+}
+
+/*
  * The host's word that its network is up, and data for the firmware's
  * application, are taken without an answer; the request after them is
  * answered as ever
@@ -811,6 +850,8 @@ int main(int argc, char **argv)
     qtest_add_data_func("atbm/6041/no-confirm", "atbm6041", test_no_confirm);
     qtest_add_data_func("atbm/6041/input-chan", "atbm6041", test_input_chan);
     qtest_add_data_func("atbm/6441/ids", "atbm6441", test_ids);
+    qtest_add_data_func("atbm/6441/startup-once", "atbm6441",
+                        test_startup_once);
     qtest_add_data_func("atbm/6441/no-confirm", "atbm6441", test_no_confirm);
     qtest_add_data_func("atbm/6441/input-chan", "atbm6441", test_input_chan);
     qtest_add_data_func("atbm/6441/join", "atbm6441", test_join);
