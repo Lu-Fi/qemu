@@ -1264,7 +1264,12 @@ first, and the host hands the firmware an SSID and a key in a join
 request and hears the outcome in an event, scans and checks its
 keep-alive the same way. Two requests the firmware takes without an
 answer, and so does the model: the host's word that its network is up
-(0x3d) and data for the firmware's application (0x28). A 6041 whose driver does download firmware (the
+(0x3d) and data for the firmware's application (0x28). The firmware
+has 32 input buffers, and tells the driver how many it has posted again
+in an event (id 3) each time ten more are: after the host read a
+request's answer, or at once for a request without one. A host config
+request (0x05) with bit 0 of its first flag word turns the event off. A
+6041 whose driver does download firmware (the
 60xx one) gets the 60xx model's dialect instead; the chip tells by the
 download. The 6441 adds the MCU of a battery camera: `chardev=` is the
 UART it reports on (0x7b frames: PIR motion, the charger, a power info
