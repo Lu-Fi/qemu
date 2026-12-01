@@ -70,6 +70,7 @@ typedef struct AtbmSdioChip {
 
 struct AtbmSdioClass {
     SDIOCardClass parent_class;
+    ResettablePhases parent_phases;
 
     const AtbmSdioChip *chip;
 };
@@ -310,11 +311,34 @@ static void atbm_sdio_power_on(AtbmSdioState *s)
     }
 }
 
+/*
+ * The host resets the I/O side of the card (RES in the CCCR), as Linux
+ * does before it enumerates one. The other chips come out of it with the
+ * CPU held, to wait for firmware. A Hera part's own firmware is not
+ * restarted by it: the IoT firmware sends its startup indication once,
+ * when it brings the interface up for a host it woke (HIF_sdio_setup() in
+ * its SDK), and the host finds that one after the reset.
+ */
 static void atbm_sdio_io_reset(SDIOCard *card)
 {
     AtbmSdioState *s = ATBM_SDIO(card);
 
     memset(s->reg, 0, sizeof(s->reg));
+    if (!s->core.hera) {
+        atbm_core_hold(&s->core);
+    }
+    atbm_sdio_update_irq(&s->core);
+}
+
+/* Power on */
+static void atbm_sdio_reset_hold(Object *obj, ResetType type)
+{
+    AtbmSdioClass *ac = ATBM_SDIO_GET_CLASS(obj);
+    AtbmSdioState *s = ATBM_SDIO(obj);
+
+    if (ac->parent_phases.hold) {
+        ac->parent_phases.hold(obj, type);
+    }
     atbm_core_hold(&s->core);
     atbm_sdio_power_on(s);
 }
@@ -397,10 +421,13 @@ static const VMStateDescription atbm_sdio_vmstate = {
 static void atbm_sdio_class_init(ObjectClass *oc, const void *data)
 {
     DeviceClass *dc = DEVICE_CLASS(oc);
+    ResettableClass *rc = RESETTABLE_CLASS(oc);
     SDIOCardClass *sc = SDIO_CARD_CLASS(oc);
 
     dc->realize = atbm_sdio_realize;
     dc->unrealize = atbm_sdio_unrealize;
+    resettable_class_set_parent_phases(rc, NULL, atbm_sdio_reset_hold, NULL,
+                                       &ATBM_SDIO_CLASS(oc)->parent_phases);
     dc->vmsd = &atbm_sdio_vmstate;
     device_class_set_props(dc, atbm_sdio_props);
     set_bit(DEVICE_CATEGORY_NETWORK, dc->categories);
