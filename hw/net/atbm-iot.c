@@ -21,6 +21,7 @@
 #include "qemu/cutils.h"
 #include "qemu/timer.h"
 #include "net/eth.h"
+#include "net/checksum.h"
 #include "wifi-frame.h"
 #include "atbm-wifi.h"
 #include "trace.h"
@@ -93,6 +94,48 @@
 #define CONN_EVENT_SIZE         64
 #define CFG_BSS                 (CFG_CONNECT_EVENT + CONN_EVENT_SIZE)
 
+#define CONN_EVENT_IP           44
+#define CONN_EVENT_MASK         48
+#define CONN_EVENT_GW           52
+#define CONN_EVENT_DNS          56
+
+#define IP_HDR                  20
+#define UDP_HDR                 8
+#define DHCP_CLIENT_PORT        68
+#define DHCP_SERVER_PORT        67
+/* a BOOTP message as lwIP sends it: 240 bytes and 68 of options */
+#define BOOTP_LEN               308
+#define BOOTP_XID               4
+#define BOOTP_YIADDR            16
+#define BOOTP_CHADDR            28
+#define BOOTP_COOKIE            236
+#define BOOTP_OPTIONS           240
+#define BOOTP_REQUEST           1
+#define BOOTP_REPLY             2
+#define DHCP_COOKIE             0x63825363
+#define DHCP_XID_BASE           0xabcd0000
+#define DHCP_OPT_PAD            0
+#define DHCP_OPT_MASK           1
+#define DHCP_OPT_ROUTER         3
+#define DHCP_OPT_DNS            6
+#define DHCP_OPT_REQUESTED_IP   50
+#define DHCP_OPT_TYPE           53
+#define DHCP_OPT_SERVER_ID      54
+#define DHCP_OPT_PARAMS         55
+#define DHCP_OPT_END            255
+#define DHCP_DISCOVER           1
+#define DHCP_OFFER              2
+#define DHCP_REQUEST            3
+#define DHCP_ACK                5
+#define DHCP_NAK                6
+
+enum {
+    DHCP_OFF,
+    DHCP_SELECTING,
+    DHCP_REQUESTING,
+    DHCP_BOUND,
+};
+
 /* struct wsm_join, which has no status: flags, BSSID, SSID, then the key */
 #define JOIN_SSID_LEN           7
 #define JOIN_SSID               8
@@ -133,7 +176,11 @@ void atbm_iot_input_posted(AtbmCore *c)
     atbm_iot_event(c, EVENT_INPUT_CHAN, prog, sizeof(prog));
 }
 
-/* The firmware's view of the connection, as events and the config show it */
+/*
+ * The firmware's view of the connection, as events and the config show
+ * it: struct HostConnectEvent, which ends in the lease its DHCP client
+ * took (address, mask, gateway, two name servers)
+ */
 static void atbm_iot_conn_event(AtbmCore *c, uint8_t *e)
 {
     AtbmIot *iot = &c->iot_state;
@@ -147,6 +194,200 @@ static void atbm_iot_conn_event(AtbmCore *c, uint8_t *e)
     }
     e[41] = iot->keymgmt;
     e[42] = MODE_11BG;
+    memcpy(e + CONN_EVENT_IP, iot->ip, 4);
+    memcpy(e + CONN_EVENT_MASK, iot->mask, 4);
+    memcpy(e + CONN_EVENT_GW, iot->gw, 4);
+    memcpy(e + CONN_EVENT_DNS, iot->dns, 8);
+}
+
+/*
+ * The firmware's own network stack (lwIP) takes a lease as soon as the
+ * link is up, and only then tells the host it is connected, with the
+ * lease in the event (WIFI_CONNECT_GOT_IP in atbmwifi_event_indicate(),
+ * the SDK's wifi.c): a camera copies it onto its interface and runs no
+ * DHCP client of its own. The messages are lwIP's, a 308-byte BOOTP body
+ * from the station's own address, and it tries again as lwIP does, after
+ * 1 s doubling to 60 s.
+ */
+static void atbm_iot_dhcp_send(AtbmCore *c, uint8_t type)
+{
+    AtbmIot *iot = &c->iot_state;
+    uint8_t f[WIFI_HDR_LEN + 8 + IP_HDR + UDP_HDR + BOOTP_LEN] = {};
+    uint8_t *ip = f + WIFI_HDR_LEN + 8;
+    uint8_t *udp = ip + IP_HDR;
+    uint8_t *b = udp + UDP_HDR;
+    uint8_t *o = b + BOOTP_OPTIONS;
+
+    stw_le_p(f, WIFI_FC_DATA | WIFI_FC_TODS);
+    memcpy(f + 4, c->ap.bssid.a, 6);
+    memcpy(f + 10, c->conf.macaddr.a, 6);
+    memset(f + 16, 0xff, 6);
+    memcpy(f + WIFI_HDR_LEN, WIFI_RFC1042, 6);
+    stw_be_p(f + WIFI_HDR_LEN + 6, ETH_P_IP);
+
+    ip[0] = 0x45;
+    stw_be_p(ip + 2, IP_HDR + UDP_HDR + BOOTP_LEN);
+    ip[8] = 255;
+    ip[9] = IP_PROTO_UDP;
+    memset(ip + 16, 0xff, 4);
+    stw_be_p(ip + 10, net_raw_checksum(ip, IP_HDR));
+    stw_be_p(udp, DHCP_CLIENT_PORT);
+    stw_be_p(udp + 2, DHCP_SERVER_PORT);
+    stw_be_p(udp + 4, UDP_HDR + BOOTP_LEN);
+
+    b[0] = BOOTP_REQUEST;
+    b[1] = 1;
+    b[2] = 6;
+    stl_be_p(b + BOOTP_XID, iot->dhcp_xid);
+    memcpy(b + BOOTP_CHADDR, c->conf.macaddr.a, 6);
+    stl_be_p(b + BOOTP_COOKIE, DHCP_COOKIE);
+    *o++ = DHCP_OPT_TYPE;
+    *o++ = 1;
+    *o++ = type;
+    if (type == DHCP_REQUEST) {
+        *o++ = DHCP_OPT_REQUESTED_IP;
+        *o++ = 4;
+        memcpy(o, iot->ip, 4);
+        o += 4;
+        *o++ = DHCP_OPT_SERVER_ID;
+        *o++ = 4;
+        memcpy(o, iot->dhcp_server, 4);
+        o += 4;
+    }
+    *o++ = DHCP_OPT_PARAMS;
+    *o++ = 3;
+    *o++ = DHCP_OPT_MASK;
+    *o++ = DHCP_OPT_ROUTER;
+    *o++ = DHCP_OPT_DNS;
+    *o++ = DHCP_OPT_END;
+
+    trace_atbm_iot_dhcp_send(type, iot->dhcp_xid);
+    timer_mod(iot->dhcp, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) +
+                         1000 * MIN(1 << MIN(iot->dhcp_tries, 6), 60));
+    iot->dhcp_tries++;
+    wifi_ap_receive(&c->ap, f, sizeof(f));
+}
+
+static void atbm_iot_dhcp_start(AtbmCore *c)
+{
+    AtbmIot *iot = &c->iot_state;
+
+    /* lwIP draws a number for each transaction; any will do */
+    iot->dhcp_xid = DHCP_XID_BASE + iot->dhcp_xid % 0x10000 + 1;
+    iot->dhcp_state = DHCP_SELECTING;
+    iot->dhcp_tries = 0;
+    memset(iot->ip, 0, sizeof(iot->ip));
+    atbm_iot_dhcp_send(c, DHCP_DISCOVER);
+}
+
+static void atbm_iot_dhcp_stop(AtbmIot *iot)
+{
+    timer_del(iot->dhcp);
+    iot->dhcp_state = DHCP_OFF;
+    memset(iot->ip, 0, sizeof(iot->ip));
+    memset(iot->mask, 0, sizeof(iot->mask));
+    memset(iot->gw, 0, sizeof(iot->gw));
+    memset(iot->dns, 0, sizeof(iot->dns));
+}
+
+/* No answer in time: the same message again */
+static void atbm_iot_dhcp_timeout(void *opaque)
+{
+    AtbmCore *c = opaque;
+    AtbmIot *iot = &c->iot_state;
+
+    if (c->ap.state != WIFI_AP_CONNECTED) {
+        atbm_iot_dhcp_stop(iot);
+        return;
+    }
+    atbm_iot_dhcp_send(c, iot->dhcp_state == DHCP_REQUESTING ? DHCP_REQUEST
+                                                             : DHCP_DISCOVER);
+}
+
+/*
+ * A frame from the network while the client waits: true if it was the
+ * server's answer, which is the firmware's and not the host's
+ */
+static bool atbm_iot_dhcp_rx(AtbmCore *c, const uint8_t *p, size_t len)
+{
+    AtbmIot *iot = &c->iot_state;
+    uint8_t e[CONN_EVENT_SIZE] = {};
+    const uint8_t *b, *o, *end;
+    uint8_t type = 0;
+    size_t ihl;
+
+    if (iot->dhcp_state != DHCP_SELECTING &&
+        iot->dhcp_state != DHCP_REQUESTING) {
+        return false;
+    }
+    if (len < 8 + IP_HDR || memcmp(p, WIFI_RFC1042, 6) ||
+        lduw_be_p(p + 6) != ETH_P_IP) {
+        return false;
+    }
+    p += 8;
+    len -= 8;
+    ihl = (p[0] & 0xf) * 4;
+    if (p[0] >> 4 != 4 || ihl < IP_HDR || p[9] != IP_PROTO_UDP ||
+        (lduw_be_p(p + 6) & 0x3fff) ||
+        len < ihl + UDP_HDR + BOOTP_OPTIONS ||
+        lduw_be_p(p + ihl + 2) != DHCP_CLIENT_PORT) {
+        return false;
+    }
+    b = p + ihl + UDP_HDR;
+    end = p + len;
+    if (b[0] != BOOTP_REPLY || ldl_be_p(b + BOOTP_XID) != iot->dhcp_xid ||
+        memcmp(b + BOOTP_CHADDR, c->conf.macaddr.a, 6) ||
+        ldl_be_p(b + BOOTP_COOKIE) != DHCP_COOKIE) {
+        return false;
+    }
+    for (o = b + BOOTP_OPTIONS; o < end && *o != DHCP_OPT_END; ) {
+        const uint8_t *v = o + 2;
+        size_t n;
+
+        if (*o == DHCP_OPT_PAD) {
+            o++;
+            continue;
+        }
+        if (v > end || v + o[1] > end) {
+            break;
+        }
+        n = o[1];
+        switch (*o) {
+        case DHCP_OPT_TYPE:
+            type = n ? v[0] : 0;
+            break;
+        case DHCP_OPT_MASK:
+            memcpy(iot->mask, v, MIN(n, 4));
+            break;
+        case DHCP_OPT_ROUTER:
+            memcpy(iot->gw, v, MIN(n, 4));
+            break;
+        case DHCP_OPT_DNS:
+            memset(iot->dns, 0, sizeof(iot->dns));
+            memcpy(iot->dns, v, MIN(n, 8) & ~3);
+            break;
+        case DHCP_OPT_SERVER_ID:
+            memcpy(iot->dhcp_server, v, MIN(n, 4));
+            break;
+        }
+        o = v + n;
+    }
+    trace_atbm_iot_dhcp_recv(type, ldl_be_p(b + BOOTP_YIADDR));
+    if (type == DHCP_OFFER && iot->dhcp_state == DHCP_SELECTING) {
+        memcpy(iot->ip, b + BOOTP_YIADDR, 4);
+        iot->dhcp_state = DHCP_REQUESTING;
+        iot->dhcp_tries = 0;
+        atbm_iot_dhcp_send(c, DHCP_REQUEST);
+    } else if (type == DHCP_ACK && iot->dhcp_state == DHCP_REQUESTING) {
+        memcpy(iot->ip, b + BOOTP_YIADDR, 4);
+        iot->dhcp_state = DHCP_BOUND;
+        timer_del(iot->dhcp);
+        atbm_iot_conn_event(c, e);
+        atbm_iot_event(c, EVENT_BSS_CONNECT, e, sizeof(e));
+    } else if (type == DHCP_NAK && iot->dhcp_state == DHCP_REQUESTING) {
+        atbm_iot_dhcp_start(c);
+    }
+    return true;
 }
 
 /*
@@ -243,22 +484,26 @@ static bool atbm_iot_has_key(const uint8_t *p, size_t n, const char *key)
     return false;
 }
 
-void atbm_iot_net_rx(AtbmCore *c, const uint8_t *frame, size_t len)
+bool atbm_iot_net_rx(AtbmCore *c, const uint8_t *frame, size_t len)
 {
     const char *key = c->iot_state.wake_key;
     size_t hdr = WIFI_HDR_LEN;
 
     if (len < hdr || WIFI_FC_TYPE(lduw_le_p(frame)) != WIFI_TYPE_DATA ||
         (WIFI_FC_STYPE(lduw_le_p(frame)) & WIFI_STYPE_NODATA)) {
-        return;
+        return false;
     }
     if (WIFI_FC_STYPE(lduw_le_p(frame)) & WIFI_STYPE_QOS) {
         hdr += 2;
+    }
+    if (c->iot && atbm_iot_dhcp_rx(c, frame + hdr, len - hdr)) {
+        return true;
     }
     if (!*key ||
         (len > hdr && atbm_iot_has_key(frame + hdr, len - hdr, key))) {
         atbm_iot_wake(c, ATBM_WAKEUP_NETWORK);
     }
+    return false;
 }
 
 static bool atbm_iot_key_ok(AtbmCore *c)
@@ -275,15 +520,15 @@ static bool atbm_iot_key_ok(AtbmCore *c)
 
 /*
  * The join runs in the firmware: the SSID must be the access point's and
- * the key its passphrase. What the host sees is an event either way. The
- * handshake itself stays inside, with the keys: from here on the chip
- * encrypts what the host sends and decrypts what arrives.
+ * the key its passphrase. The handshake itself stays inside, with the
+ * keys: from here on the chip encrypts what the host sends and decrypts
+ * what arrives. What the host sees is an event: of the failure at once,
+ * of the connection when the firmware has its lease.
  */
 static void atbm_iot_joined(void *opaque)
 {
     AtbmCore *c = opaque;
     AtbmIot *iot = &c->iot_state;
-    uint8_t e[CONN_EVENT_SIZE] = {};
     bool ssid_ok = c->ap.ssid && iot->ssid_len == strlen(c->ap.ssid) &&
                    !memcmp(iot->ssid, c->ap.ssid, iot->ssid_len);
     uint8_t why = CONNECT_NOT_FOUND_SSID;
@@ -296,8 +541,7 @@ static void atbm_iot_joined(void *opaque)
         c->gtk_pn = 0;
         c->join_if = 0;
         iot->connected = true;
-        atbm_iot_conn_event(c, e);
-        atbm_iot_event(c, EVENT_BSS_CONNECT, e, sizeof(e));
+        atbm_iot_dhcp_start(c);
         return;
     }
     if (ssid_ok) {
@@ -313,6 +557,7 @@ void atbm_iot_connect(AtbmCore *c, const uint8_t *ssid, size_t ssid_len,
 
     wifi_ap_reset(&c->ap);
     iot->connected = false;
+    atbm_iot_dhcp_stop(iot);
     iot->ssid_len = MIN(ssid_len, sizeof(iot->ssid));
     memcpy(iot->ssid, ssid, iot->ssid_len);
     iot->keymgmt = keymgmt;
@@ -481,6 +726,8 @@ void atbm_iot_reset(AtbmCore *c)
     timer_del(iot->scan);
     timer_del(iot->join);
     timer_del(iot->alive);
+    atbm_iot_dhcp_stop(iot);
+    iot->dhcp_xid = 0;
     iot->scanning = false;
     iot->connected = false;
     iot->ps_mode = 0;
@@ -498,6 +745,8 @@ void atbm_iot_init(AtbmCore *c)
                                      atbm_iot_scan_done, c);
     c->iot_state.join = timer_new_ms(QEMU_CLOCK_VIRTUAL, atbm_iot_joined, c);
     c->iot_state.alive = timer_new_ms(QEMU_CLOCK_VIRTUAL, atbm_iot_alive, c);
+    c->iot_state.dhcp = timer_new_ms(QEMU_CLOCK_VIRTUAL,
+                                     atbm_iot_dhcp_timeout, c);
 }
 
 void atbm_iot_finalize(AtbmCore *c)
@@ -505,6 +754,7 @@ void atbm_iot_finalize(AtbmCore *c)
     timer_free(c->iot_state.scan);
     timer_free(c->iot_state.join);
     timer_free(c->iot_state.alive);
+    timer_free(c->iot_state.dhcp);
 }
 
 static int atbm_iot_post_load(void *opaque, int version_id)
@@ -524,8 +774,8 @@ static int atbm_iot_post_load(void *opaque, int version_id)
  */
 const VMStateDescription vmstate_atbm_iot = {
     .name = "atbm-iot",
-    .version_id = 2,
-    .minimum_version_id = 2,
+    .version_id = 3,
+    .minimum_version_id = 3,
     .post_load = atbm_iot_post_load,
     .fields = (const VMStateField[]) {
         VMSTATE_TIMER_PTR(scan, AtbmIot),
@@ -548,6 +798,15 @@ const VMStateDescription vmstate_atbm_iot = {
         VMSTATE_UINT32(in_prog, AtbmIot),
         VMSTATE_UINT32(in_told, AtbmIot),
         VMSTATE_BOOL(no_txcnf, AtbmIot),
+        VMSTATE_TIMER_PTR(dhcp, AtbmIot),
+        VMSTATE_UINT8(dhcp_state, AtbmIot),
+        VMSTATE_UINT8(dhcp_tries, AtbmIot),
+        VMSTATE_UINT32(dhcp_xid, AtbmIot),
+        VMSTATE_UINT8_ARRAY(dhcp_server, AtbmIot, 4),
+        VMSTATE_UINT8_ARRAY(ip, AtbmIot, 4),
+        VMSTATE_UINT8_ARRAY(mask, AtbmIot, 4),
+        VMSTATE_UINT8_ARRAY(gw, AtbmIot, 4),
+        VMSTATE_UINT8_2DARRAY(dns, AtbmIot, 2, 4),
         VMSTATE_END_OF_LIST()
     },
 };

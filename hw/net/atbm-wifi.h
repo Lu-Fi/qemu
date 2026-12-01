@@ -54,6 +54,19 @@ typedef struct AtbmIot {
     uint32_t alive_missed;
     /* what a sleeping host's server says to wake it, from the heartbeat */
     char wake_key[64];
+    /*
+     * The firmware's DHCP client: where it is, the transaction, the tries
+     * so far, and the lease (addresses as they are on the wire)
+     */
+    QEMUTimer *dhcp;
+    uint8_t dhcp_state;
+    uint8_t dhcp_tries;
+    uint32_t dhcp_xid;
+    uint8_t dhcp_server[4];
+    uint8_t ip[4];
+    uint8_t mask[4];
+    uint8_t gw[4];
+    uint8_t dns[2][4];
     /* input buffers posted since power-on, and the count the host was told */
     uint32_t in_prog;
     uint32_t in_told;
@@ -233,8 +246,11 @@ enum {
     ATBM_WAKEUP_CONNECT,
     ATBM_WAKEUP_KEEPALIVE,
 };
-/* A data frame came in for the host: if it is asleep it may be what wakes it */
-void atbm_iot_net_rx(AtbmCore *c, const uint8_t *frame, size_t len);
+/*
+ * A data frame came in: if the host is asleep it may be what wakes it. True
+ * if it was for the firmware's own network stack, and is not the host's.
+ */
+bool atbm_iot_net_rx(AtbmCore *c, const uint8_t *frame, size_t len);
 /* The host sleeps, and if it asked to hear of this reason it wakes */
 void atbm_iot_wake(AtbmCore *c, unsigned reason);
 

@@ -174,6 +174,11 @@ static void sdio_enumerate(QTestState *qts)
 }
 
 /* Hold the CPU and let go of it as the 60xx drivers do, or not at all */
+/* what QEMU's user network leases: 10.0.2.15/24 by 10.0.2.2, DNS 10.0.2.3 */
+static const uint8_t slirp_lease[16] = {
+    10, 0, 2, 15, 255, 255, 255, 0, 10, 0, 2, 2, 10, 0, 2, 3,
+};
+
 static void irq_enable(QTestState *qts)
 {
     hif_write(qts, HIF_CONFIG, CONFIG_IRQ);
@@ -359,9 +364,9 @@ static void test_6461_rtos(const void *data)
 /* The RTOS joins the access point itself, for a key it was given */
 static void test_6461_connect(const void *data)
 {
-    QTestState *qts = qtest_init("-machine ingenic-t41 "
+    QTestState *qts = qtest_init("-machine ingenic-t41 -netdev user,id=w0 "
                                  "-device atbm6461,bus=msc0,ssid=lab,"
-                                 "psk=passphrase1");
+                                 "psk=passphrase1,netdev=w0");
     uint8_t c[108] = {};
     Msg m;
 
@@ -379,6 +384,7 @@ static void test_6461_connect(const void *data)
     g_assert_cmphex(m.id, ==, WSM_EVENT);
     g_assert_cmpuint(ldl_le_p(m.body), ==, 1);
     g_assert_cmpstr((char *)m.body + 4, ==, "lab");
+    g_assert_cmpmem(m.body + 4 + 44, 12, slirp_lease, 12);
 
     /* a key that is not the access point's is refused */
     strcpy((char *)c + 40, "wrong-key-1");
@@ -446,11 +452,16 @@ static void test_6162s(void)
     qtest_quit(qts);
 }
 
+/*
+ * The firmware joins, takes a lease from the network behind the access
+ * point, and only then tells the host, with the lease in the event
+ */
 static void test_join(const void *data)
 {
-    QTestState *qts = qtest_initf("-machine ingenic-t41 "
+    QTestState *qts = qtest_initf("-machine ingenic-t41 -netdev user,id=w0 "
                                   "-device %s,bus=msc0,ssid=lab,"
-                                  "psk=passphrase1", (const char *)data);
+                                  "psk=passphrase1,netdev=w0",
+                                  (const char *)data);
     uint8_t join[108] = {};
     uint8_t cfg[2];
     Msg m;
@@ -478,8 +489,13 @@ static void test_join(const void *data)
     g_assert_cmpuint(ldl_le_p(m.body), ==, 1);
     g_assert_cmpstr((char *)m.body + 4, ==, "lab");
     g_assert_cmpuint(m.body[4 + 32], ==, 3);
+    /* struct HostConnectEvent: the address, the mask, the gateway, DNS */
+    g_assert_cmpmem(m.body + 4 + 44, 16, slirp_lease, 16);
+    g_assert_cmpuint(ldl_le_p(m.body + 4 + 60), ==, 0);
+    g_assert_false(msg_pop(qts, &m));
     request(qts, &m, 0x0002, cfg, 2);
     g_assert_cmpuint(m.body[10], ==, 1);
+    g_assert_cmpmem(m.body + 32 + 44, 12, slirp_lease, 12);
 
     /* the wrong one does not */
     join[44] = 'P';
@@ -622,6 +638,38 @@ static void test_input_chan(const void *data)
         request(qts, &m, 0x0002, cfg, 2);
         g_assert_false(msg_pop(qts, &m));
     }
+    qtest_quit(qts);
+}
+
+/*
+ * No DHCP server behind the access point: the link is up, as the config
+ * shows, but the host hears of no connection while the firmware asks on
+ */
+static void test_join_no_lease(const void *data)
+{
+    QTestState *qts = qtest_initf("-machine ingenic-t41 "
+                                  "-device %s,bus=msc0,ssid=lab,"
+                                  "psk=passphrase1", (const char *)data);
+    uint8_t join[108] = {};
+    uint8_t cfg[2];
+    Msg m;
+
+    sdio_enumerate(qts);
+    irq_enable(qts);
+    iot_startup(qts, &m);
+
+    join[7] = 3;
+    memcpy(join + 8, "lab", 3);
+    join[40] = 4;
+    join[41] = 11;
+    memcpy(join + 44, "passphrase1", 11);
+    request(qts, &m, 0x0003, join, sizeof(join));
+    qtest_clock_step(qts, 10000 * 1000000LL);
+    g_assert_false(msg_pop(qts, &m));
+    stw_le_p(cfg, 128);
+    request(qts, &m, 0x0002, cfg, 2);
+    g_assert_cmpuint(m.body[10], ==, 1);
+    g_assert_cmpuint(ldl_le_p(m.body + 32 + 44), ==, 0);
     qtest_quit(qts);
 }
 
@@ -770,8 +818,9 @@ static void wait_status(QTestState *qts, const char *key, const char *busy)
 static void test_migrate(const void *data)
 {
     g_autofree char *cmd = g_strdup_printf(
-        "-machine ingenic-t41 -device %s,bus=msc0,ssid=lab,psk=passphrase1,"
-        "channel=11", (const char *)data);
+        "-machine ingenic-t41 -netdev user,id=w0 "
+        "-device %s,bus=msc0,ssid=lab,psk=passphrase1,channel=11,netdev=w0",
+        (const char *)data);
     g_autofree char *path = g_strdup_printf("%s/atbm-migrate-%d.state",
                                             g_get_tmp_dir(), getpid());
     g_autofree char *uri = g_strdup_printf("file:%s", path);
@@ -815,6 +864,7 @@ static void test_migrate(const void *data)
     stw_le_p(cfg, 128);
     request(dst, &m, 0x0002, cfg, 2);
     g_assert_cmpuint(m.body[10], ==, 1);
+    g_assert_cmpmem(m.body + 32 + 44, 12, slirp_lease, 12);
     /* the scan timer was carried with its deadline */
     qtest_qmp_assert_success(dst, "{ 'execute': 'cont' }");
     /* qtest's clock starts at 0 in each QEMU: a deadline is further off */
@@ -855,6 +905,8 @@ int main(int argc, char **argv)
     qtest_add_data_func("atbm/6441/no-confirm", "atbm6441", test_no_confirm);
     qtest_add_data_func("atbm/6441/input-chan", "atbm6441", test_input_chan);
     qtest_add_data_func("atbm/6441/join", "atbm6441", test_join);
+    qtest_add_data_func("atbm/6441/join-no-lease", "atbm6441",
+                        test_join_no_lease);
     qtest_add_data_func("atbm/6441/scan", "atbm6441", test_scan);
     qtest_add_data_func("atbm/6441/wake", "atbm6441", test_wake);
     qtest_add_data_func("atbm/6461/ids", "atbm6461", test_ids_6461);
