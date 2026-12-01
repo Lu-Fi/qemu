@@ -212,6 +212,84 @@ static void test_cd_tied(const void *data)
     qtest_quit(qts);
 }
 
+static uint32_t sd_cmd(QTestState *qts, unsigned cmd, uint32_t arg,
+                       unsigned flags)
+{
+    qtest_writel(qts, SDHCI + 0x30, 0xffffffff);
+    qtest_writel(qts, SDHCI + 0x08, arg);
+    qtest_writew(qts, SDHCI + 0x0e, cmd << 8 | flags);
+    g_assert_cmphex(qtest_readl(qts, SDHCI + 0x30) & 1, ==, 1);
+    return qtest_readl(qts, SDHCI + 0x10);
+}
+
+/* Four bytes of an SDIO function's register 0, by SDMA to addr */
+static void sdma_read(QTestState *qts, uint32_t addr)
+{
+    qtest_writel(qts, SDHCI + 0x00, addr);
+    qtest_writew(qts, SDHCI + 0x04, 4);
+    qtest_writew(qts, SDHCI + 0x06, 1);
+    /* a read, with DMA */
+    qtest_writew(qts, SDHCI + 0x0c, 0x11);
+    sd_cmd(qts, 53, 1 << 28 | 1 << 26 | 4, 0x22);
+    g_assert_cmphex(qtest_readl(qts, SDHCI + 0x30) & 2, ==, 2);
+}
+
+static unsigned count(const char *s, const char *sub)
+{
+    unsigned n = 0;
+
+    for (s = strstr(s, sub); s; s = strstr(s + 1, sub)) {
+        n++;
+    }
+    return n;
+}
+
+/*
+ * A transfer whose buffer is in the exception vectors' page, or not in
+ * RAM (what virt_to_phys() makes of a small number), is a guest error in
+ * the log; it runs all the same
+ */
+static void test_sdhci_bad_buffer(const void *data)
+{
+    g_autofree char *path = NULL;
+    g_autofree char *log = NULL;
+    int fd = g_file_open_tmp("ingenic-sd-log-XXXXXX", &path, NULL);
+    QTestState *qts;
+    uint32_t r;
+
+    g_assert(fd >= 0);
+    close(fd);
+    qts = qtest_initf("-machine %s -device atbm6441,bus=msc0 "
+                      "-d guest_errors -D %s", (const char *)data, path);
+    qtest_writeb(qts, SDHCI + 0x29, 0x0f);
+    qtest_writel(qts, SDHCI + 0x34, 0xffffffff);
+    qtest_writew(qts, SDHCI + 0x2c, 0x0007);
+    sd_cmd(qts, 0, 0, 0);
+    sd_cmd(qts, 5, 0, 0x02);
+    sd_cmd(qts, 5, 0x200000, 0x02);
+    r = sd_cmd(qts, 3, 0, 0x02);
+    sd_cmd(qts, 7, r & 0xffff0000, 0x03);
+    /* enable function 1 */
+    sd_cmd(qts, 52, 1u << 31 | 0x02 << 9 | 0x02, 0x02);
+
+    qtest_writel(qts, 0x00200000, 0x55aa55aa);
+    sdma_read(qts, 0x00200000);
+    g_assert_cmphex(qtest_readl(qts, 0x00200000), ==, 0);
+    qtest_writel(qts, 0x4d8, 0x55aa55aa);
+    sdma_read(qts, 0x4d8);
+    g_assert_cmphex(qtest_readl(qts, 0x4d8), ==, 0);
+    sdma_read(qts, 0x800004d8);
+    qtest_quit(qts);
+
+    g_assert(g_file_get_contents(path, &log, NULL, NULL));
+    g_assert_nonnull(strstr(log, "sdhci: DMA to 0x000004d8, 4 bytes: below "
+                                 "the machine's first DMA address"));
+    /* not in RAM, or on a T32 the first page again: its DDR answers there */
+    g_assert_nonnull(strstr(log, "sdhci: DMA to 0x800004d8, 4 bytes: "));
+    g_assert_cmpuint(count(log, "sdhci: DMA"), ==, 2);
+    unlink(path);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
@@ -253,5 +331,9 @@ int main(int argc, char **argv)
                         test_cd_tied);
     qtest_add_data_func("ingenic-sd/cd-tied/a1", "ingenic-a1",
                         test_cd_tied);
+    qtest_add_data_func("ingenic-sd/sdhci-bad-buffer/t32", "ingenic-t32",
+                        test_sdhci_bad_buffer);
+    qtest_add_data_func("ingenic-sd/sdhci-bad-buffer/t41", "ingenic-t41",
+                        test_sdhci_bad_buffer);
     return g_test_run();
 }

@@ -107,6 +107,11 @@ struct SDHCIState {
      */
     bool wp_inverted;
     /*
+     * Memory below this holds no DMA buffer on the machine (the exception
+     * vectors' page on a MIPS SoC): a transfer there is a guest error
+     */
+    uint64_t dma_floor;
+    /*
      * The controller's card-detect input is tied to "card present", its
      * test bits aside: the slot's switch reaches only the card-detect GPIO
      */

@@ -2406,6 +2406,9 @@ static void ingenic_t31_realize(DeviceState *dev, Error **errp)
             /* No pin carries its card-detect input, as on a T32LQ */
             object_property_set_bool(OBJECT(&s->sdhci[j]),
                                      "cd-tied", true, &error_abort);
+            /* no kernel has a DMA buffer in the exception vectors' page */
+            object_property_set_uint(OBJECT(&s->sdhci[j]), "dma-floor",
+                                     0x1000, &error_abort);
             /*
              * As the parts read them: a DesignWare MSHC of SDHCI 4.20, with
              * SDMA, ADMA2 and the UHS modes. The kernels replace the caps

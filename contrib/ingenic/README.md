@@ -1379,6 +1379,15 @@ ROM, commands and frames; `ws73_*` the WS73V100's boot, HCC traffic,
 messages and frames; and `swt_*` the SWT6621S's boot ROM, commands,
 events and frames.
 
+`-d guest_errors` names a transfer whose buffer a driver got wrong: the
+MSC's descriptor DMA and the SDHCI's SDMA and ADMA log the address and
+length of one that is not in RAM (what `virt_to_phys()` makes of a
+pointer that was never a kernel address) or in the first page, where the
+exception vectors are, by any address that memory answers at
+(`ingenic-msc: DMA to 0x000004d8, 512 bytes: in the first page`). The
+transfer still runs as the controller would run it; an SDIO driver
+handed an sk_buff of another kernel's layout shows up this way.
+
 ## USB UVC camera
 
 `usb-uvc-camera` is a UVC 1.1 webcam for the guest's USB host: the
