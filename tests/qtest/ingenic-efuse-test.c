@@ -431,6 +431,18 @@ static void test_bytes(QTestState *qts, const EfuseCase *c)
     }
 }
 
+/*
+ * A T23N and a T23ZN's word 13 by the raw control write U-Boot uses
+ * (0x01a00001), as measured: STATE 0x101 and DATA the word
+ */
+static void test_word13(QTestState *qts, const EfuseCase *c)
+{
+    efuse_writel(qts, EFUSE_STATE, 0);
+    efuse_writel(qts, EFUSE_CTRL, 0x01a00001);
+    check("word 13 state", 0, efuse_readl(qts, EFUSE_STATE), 0x101);
+    check("word 13 data", 0, efuse_readl(qts, EFUSE_DATA), c->window[13]);
+}
+
 /* Bit 0 starts a read and bit 1 would blow fuses: neither is written here */
 static void test_ctrl(QTestState *qts, const EfuseCase *c)
 {
@@ -463,6 +475,9 @@ static void test_efuse(const void *data)
         test_bytes(qts, c);
     } else {
         test_words(qts, c);
+    }
+    if (c->addr_bits == 5 && c->state_hi == 0x100) {
+        test_word13(qts, c);
     }
     /* Bit 8 follows the security word, not the write */
     efuse_writel(qts, EFUSE_STATE, BIT(8) | STATE_DONE);
