@@ -27,6 +27,7 @@
 
 #define IOT_CONFIG_REQ          0x0002
 #define IOT_JOIN_REQ            0x0003
+#define IOT_HOST_CONFIG_REQ     0x0005
 #define IOT_PSMODE_REQ          0x0008
 #define IOT_AT_CMD_REQ          0x0023
 #define IOT_SCAN_REQ            0x000a
@@ -47,8 +48,19 @@
 /* what the host reads of an event: its id, then this many bytes */
 #define EVENT_BODY              504
 #define EVENT_BSS_CONNECT       1
+#define EVENT_INPUT_CHAN        3
 #define EVENT_HOST_WAKEUP       12
 #define EVENT_HOST_CONN_ERR     14
+
+/* struct HI_SDIO_SETCONFIG_S: a status, then four words of flags */
+#define HOST_CONFIG_FLAGS0      4
+#define HOST_CONFIG_NO_TXCNF    BIT(0)
+
+/*
+ * The firmware tells the host of the input buffers it posted each time
+ * that count has grown by a third of them (SYS_HOST_TX_LIMIT_SDIO / 3)
+ */
+#define INPUT_CHAN_STEP         (ATBM_IOT_INPUT_BUFS / 3)
 
 /* powersave_mode: no sleep, modem sleep, light sleep, deep sleep */
 #define PS_LIGHT_SLEEP          2
@@ -97,6 +109,28 @@ static void atbm_iot_event(AtbmCore *c, uint32_t id, const void *data,
     stl_le_p(ev, id);
     memcpy(ev + 4, data, MIN(len, EVENT_BODY));
     atbm_core_send(c, WSM_EVENT_IND, ev, sizeof(ev));
+}
+
+/*
+ * An input buffer is posted again: one the host's message needed no answer
+ * to, or one whose answer the host has read. The drivers that count their
+ * free buffers by it (thingino's atbm6441_wifi_sdio) wait for this event
+ * once they have used all there were; a driver that reads the count from
+ * the chip's memory instead says so in its host config.
+ * HiSdio_InpChan_Check() in the SDK's sdio_demo_main.c.
+ */
+void atbm_iot_input_posted(AtbmCore *c)
+{
+    AtbmIot *iot = &c->iot_state;
+    uint8_t prog[4];
+
+    iot->in_prog++;
+    if (iot->no_txcnf || iot->in_told + INPUT_CHAN_STEP > iot->in_prog) {
+        return;
+    }
+    iot->in_told = iot->in_prog;
+    stl_le_p(prog, iot->in_prog);
+    atbm_iot_event(c, EVENT_INPUT_CHAN, prog, sizeof(prog));
 }
 
 /* The firmware's view of the connection, as events and the config show it */
@@ -326,7 +360,7 @@ static void atbm_iot_config(AtbmCore *c, uint8_t *r)
 {
     memcpy(r + 4, c->conf.macaddr.a, 6);
     r[10] = c->iot_state.connected;
-    r[16] = 16;
+    r[16] = c->rtos ? 16 : ATBM_IOT_INPUT_BUFS;
     stl_le_p(r + 20, XMITED_ADDR);
     stl_le_p(r + 24, IOT_FW_VERSION);
     if (c->iot_state.connected) {
@@ -336,7 +370,7 @@ static void atbm_iot_config(AtbmCore *c, uint8_t *r)
     }
 }
 
-void atbm_iot_wsm(AtbmCore *c, uint16_t id, const uint8_t *body, size_t len)
+bool atbm_iot_wsm(AtbmCore *c, uint16_t id, const uint8_t *body, size_t len)
 {
     AtbmIot *iot = &c->iot_state;
     uint16_t cnf = (id & 0x03ff) | 0x0400;
@@ -360,7 +394,7 @@ void atbm_iot_wsm(AtbmCore *c, uint16_t id, const uint8_t *body, size_t len)
          * (HI_SDIO_Send_IPC_Data and HI_SDIO_Host_Network_Ok in the SDK's
          * sdio_demo_main.c), and the drivers send them expecting nothing
          */
-        return;
+        return false;
     case IOT_JOIN_REQ:
         atbm_iot_join(c, body, len);
         break;
@@ -379,6 +413,12 @@ void atbm_iot_wsm(AtbmCore *c, uint16_t id, const uint8_t *body, size_t len)
     case IOT_CONFIG_REQ:
         if (n >= CFG_BSS) {
             atbm_iot_config(c, r);
+        }
+        break;
+    case IOT_HOST_CONFIG_REQ:
+        if (len >= HOST_CONFIG_FLAGS0 + 4 &&
+            (ldl_le_p(body + HOST_CONFIG_FLAGS0) & HOST_CONFIG_NO_TXCNF)) {
+            iot->no_txcnf = true;
         }
         break;
     case IOT_PSMODE_REQ:
@@ -431,6 +471,7 @@ void atbm_iot_wsm(AtbmCore *c, uint16_t id, const uint8_t *body, size_t len)
         break;
     }
     atbm_core_send(c, cnf, r, n);
+    return true;
 }
 
 void atbm_iot_reset(AtbmCore *c)
@@ -446,6 +487,9 @@ void atbm_iot_reset(AtbmCore *c)
     iot->asleep = false;
     iot->wake_mask = ~0u;
     iot->alive_period = 0;
+    iot->in_prog = ATBM_IOT_INPUT_BUFS;
+    iot->in_told = ATBM_IOT_INPUT_BUFS;
+    iot->no_txcnf = false;
 }
 
 void atbm_iot_init(AtbmCore *c)
@@ -480,8 +524,8 @@ static int atbm_iot_post_load(void *opaque, int version_id)
  */
 const VMStateDescription vmstate_atbm_iot = {
     .name = "atbm-iot",
-    .version_id = 1,
-    .minimum_version_id = 1,
+    .version_id = 2,
+    .minimum_version_id = 2,
     .post_load = atbm_iot_post_load,
     .fields = (const VMStateField[]) {
         VMSTATE_TIMER_PTR(scan, AtbmIot),
@@ -501,6 +545,9 @@ const VMStateDescription vmstate_atbm_iot = {
         VMSTATE_UINT32(alive_tmo, AtbmIot),
         VMSTATE_UINT32(alive_missed, AtbmIot),
         VMSTATE_BUFFER_UNSAFE(wake_key, AtbmIot, 0, 64),
+        VMSTATE_UINT32(in_prog, AtbmIot),
+        VMSTATE_UINT32(in_told, AtbmIot),
+        VMSTATE_BOOL(no_txcnf, AtbmIot),
         VMSTATE_END_OF_LIST()
     },
 };

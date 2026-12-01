@@ -524,6 +524,68 @@ static void test_no_confirm(const void *data)
     qtest_quit(qts);
 }
 
+/*
+ * The driver may fill as many input buffers as the startup indication
+ * counts, and learns of the ones the firmware has posted again from an
+ * event: one for each third of them, with the count since power-on. A
+ * buffer is posted when its request's answer has been read, or at once
+ * when there is none. A host that reads the count itself turns the event
+ * off in its host config.
+ */
+static void test_input_chan(const void *data)
+{
+    QTestState *qts = qtest_initf("-machine ingenic-t41 "
+                                  "-device %s,bus=msc0", (const char *)data);
+    uint8_t hostcfg[20] = {};
+    uint8_t body[4] = {};
+    uint8_t cfg[2];
+    Msg m;
+
+    sdio_enumerate(qts);
+    irq_enable(qts);
+    qtest_clock_step(qts, 500 * 1000000LL);
+    for (int i = 0; i < 4; i++) {
+        g_assert_true(msg_pop(qts, &m));
+    }
+    g_assert_true(msg_pop(qts, &m));
+    g_assert_cmphex(m.id, ==, WSM_STARTUP);
+    g_assert_cmpuint(lduw_le_p(m.body), ==, 32);
+
+    stw_le_p(cfg, 128);
+    for (int i = 0; i < 9; i++) {
+        request(qts, &m, 0x0002, cfg, 2);
+        g_assert_cmpuint(m.body[16], ==, 32);
+        g_assert_false(msg_pop(qts, &m));
+    }
+    /* the tenth: 32 at power-on and ten since */
+    request(qts, &m, 0x0002, cfg, 2);
+    g_assert_true(msg_pop(qts, &m));
+    g_assert_cmphex(m.id, ==, WSM_EVENT);
+    g_assert_cmpuint(m.len, ==, 508);
+    g_assert_cmpuint(ldl_le_p(m.body), ==, 3);
+    g_assert_cmpuint(ldl_le_p(m.body + 4), ==, 42);
+
+    /* requests without an answer count as they are taken */
+    for (int i = 0; i < 9; i++) {
+        msg_push(qts, 0x003d, body, sizeof(body));
+        g_assert_false(msg_pop(qts, &m));
+    }
+    msg_push(qts, 0x0028, body, sizeof(body));
+    g_assert_true(msg_pop(qts, &m));
+    g_assert_cmphex(m.id, ==, WSM_EVENT);
+    g_assert_cmpuint(ldl_le_p(m.body), ==, 3);
+    g_assert_cmpuint(ldl_le_p(m.body + 4), ==, 52);
+
+    /* MSG_F0_EVENT_TXCFM_CANCEL in the first word of flags */
+    stl_le_p(hostcfg + 4, 1);
+    request(qts, &m, 0x0005, hostcfg, sizeof(hostcfg));
+    for (int i = 0; i < 12; i++) {
+        request(qts, &m, 0x0002, cfg, 2);
+        g_assert_false(msg_pop(qts, &m));
+    }
+    qtest_quit(qts);
+}
+
 static void test_scan(const void *data)
 {
     QTestState *qts = qtest_initf("-machine ingenic-t41 "
@@ -747,8 +809,10 @@ int main(int argc, char **argv)
     qtest_add_data_func("atbm/6041/download", "atbm6041", test_download);
     qtest_add_data_func("atbm/6041/migrate", "atbm6041", test_migrate);
     qtest_add_data_func("atbm/6041/no-confirm", "atbm6041", test_no_confirm);
+    qtest_add_data_func("atbm/6041/input-chan", "atbm6041", test_input_chan);
     qtest_add_data_func("atbm/6441/ids", "atbm6441", test_ids);
     qtest_add_data_func("atbm/6441/no-confirm", "atbm6441", test_no_confirm);
+    qtest_add_data_func("atbm/6441/input-chan", "atbm6441", test_input_chan);
     qtest_add_data_func("atbm/6441/join", "atbm6441", test_join);
     qtest_add_data_func("atbm/6441/scan", "atbm6441", test_scan);
     qtest_add_data_func("atbm/6441/wake", "atbm6441", test_wake);

@@ -25,6 +25,8 @@ typedef struct AtbmCore AtbmCore;
 /* 13549 is where the IoT firmware's drivers move to the new sleep */
 #define IOT_FW_VERSION          14000
 #define IOT_JUNK_MSGS           4
+/* the IoT firmware's input buffers, SYS_HOST_TX_LIMIT_SDIO in its SDK */
+#define ATBM_IOT_INPUT_BUFS     32
 
 /*
  * The state of the IoT firmware that the Hera parts (ATBM6041, 6441) run
@@ -52,6 +54,11 @@ typedef struct AtbmIot {
     uint32_t alive_missed;
     /* what a sleeping host's server says to wake it, from the heartbeat */
     char wake_key[64];
+    /* input buffers posted since power-on, and the count the host was told */
+    uint32_t in_prog;
+    uint32_t in_told;
+    /* the host reads that count itself and wants no event for it */
+    bool no_txcnf;
 } AtbmIot;
 
 /*
@@ -215,7 +222,10 @@ void atbm_iot_connect(AtbmCore *c, const uint8_t *ssid, size_t ssid_len,
 void atbm_iot_init(AtbmCore *c);
 void atbm_iot_finalize(AtbmCore *c);
 void atbm_iot_reset(AtbmCore *c);
-void atbm_iot_wsm(AtbmCore *c, uint16_t id, const uint8_t *body, size_t len);
+/* Take a request; false if the firmware answers it with nothing */
+bool atbm_iot_wsm(AtbmCore *c, uint16_t id, const uint8_t *body, size_t len);
+/* The buffer a message from the host came in is free for the next */
+void atbm_iot_input_posted(AtbmCore *c);
 /* The reasons the firmware wakes a sleeping host for */
 enum {
     ATBM_WAKEUP_IO,

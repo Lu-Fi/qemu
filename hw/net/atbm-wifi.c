@@ -113,6 +113,12 @@
 #define NUM_INPUT_BUFS          16
 #define INPUT_BUF_SIZE          1632
 
+/* The 6461's count is not known; the Hera parts' is their SDK's */
+static unsigned atbm_input_bufs(AtbmCore *c)
+{
+    return c->iot && !c->rtos ? ATBM_IOT_INPUT_BUFS : NUM_INPUT_BUFS;
+}
+
 /* A message for the host: its length and id, then the body */
 void atbm_core_send(AtbmCore *c, uint16_t id, const void *body, size_t len)
 {
@@ -139,6 +145,11 @@ GByteArray *atbm_core_pop(AtbmCore *c)
 {
     GByteArray *m = g_queue_pop_head(&c->out);
 
+    /* the IoT firmware posts a request's buffer again, its answer read */
+    if (m && c->iot && m->len >= 4 && (lduw_le_p(m->data + 2) & WSM_CNF)) {
+        atbm_iot_input_posted(c);
+    }
+
     if (m && g_queue_get_length(&c->out) == OUT_QUEUE_MAX - 1) {
         qemu_flush_queued_packets(qemu_get_queue(c->nic));
         if (c->client_nic) {
@@ -158,7 +169,7 @@ uint32_t atbm_core_read32(AtbmCore *c, uint32_t addr)
     case EFUSE_DATA_ADDR:
         return c->efuse_byte < sizeof(c->efuse) ? c->efuse[c->efuse_byte] : 0;
     case XMITED_ADDR:
-        return c->xmited + (c->xmit_offset ? NUM_INPUT_BUFS : 0);
+        return c->xmited + (c->xmit_offset ? atbm_input_bufs(c) : 0);
     }
     return GPOINTER_TO_UINT(g_hash_table_lookup(c->mem,
                                                 GUINT_TO_POINTER(addr)));
@@ -203,7 +214,7 @@ static void atbm_startup(void *opaque)
         atbm_core_send(c, 0, NULL, 0);
     }
 
-    stw_le_p(p, NUM_INPUT_BUFS);
+    stw_le_p(p, atbm_input_bufs(c));
     stw_le_p(p + 2, INPUT_BUF_SIZE);
     /* hardware id and sub id, then status 0 */
     stw_le_p(p + 10, cap);
@@ -400,7 +411,7 @@ static void atbm_client_deliver(void *opaque, const uint8_t *frame,
  * those it marks, and whatever it wants encrypted comes with room for the
  * CCMP header and MIC, which go before the frame is passed on.
  */
-static void atbm_tx(AtbmCore *c, uint16_t id, const uint8_t *body,
+static bool atbm_tx(AtbmCore *c, uint16_t id, const uint8_t *body,
                     size_t len)
 {
     bool from_ap = (int)((id >> 6) & 0xf) == c->ap_if;
@@ -409,17 +420,18 @@ static void atbm_tx(AtbmCore *c, uint16_t id, const uint8_t *body,
     g_autofree uint8_t *plain = NULL;
     size_t flen;
     uint32_t status = 0;
+    bool confirmed = false;
     uint16_t fc;
     size_t hdr;
 
     if (len < TX_FRAME(c)) {
-        return;
+        return false;
     }
     off = TX_FRAME(c) + (body[TX_FLAGS(c)] & TX_2BYTES_SHIFT ? 2 : 0);
     frame = body + off;
     flen = len > off ? len - off : 0;
     if (flen < WIFI_HDR_LEN) {
-        return;
+        return false;
     }
     fc = lduw_le_p(frame);
     trace_atbm_tx(ldl_le_p(body), fc, flen);
@@ -436,9 +448,10 @@ static void atbm_tx(AtbmCore *c, uint16_t id, const uint8_t *body,
         stl_le_p(cnf + 4, status);
         cnf[8] = body[TX_RATE(c)];
         atbm_core_send(c, (id & 0x03ff) | WSM_CNF, cnf, sizeof(cnf));
+        confirmed = true;
     }
     if (status) {
-        return;
+        return confirmed;
     }
     if (fc & WIFI_FC_PROTECTED) {
         hdr = WIFI_HDR_LEN;
@@ -447,7 +460,7 @@ static void atbm_tx(AtbmCore *c, uint16_t id, const uint8_t *body,
             hdr += 2;
         }
         if (flen < hdr + CCMP_HDR + CCMP_MIC) {
-            return;
+            return confirmed;
         }
         flen -= CCMP_HDR + CCMP_MIC;
         plain = g_malloc(flen);
@@ -461,6 +474,7 @@ static void atbm_tx(AtbmCore *c, uint16_t id, const uint8_t *body,
     } else {
         wifi_ap_receive(&c->ap, frame, flen);
     }
+    return confirmed;
 }
 
 static void atbm_scan_done(void *opaque)
@@ -597,8 +611,14 @@ void atbm_core_wsm(AtbmCore *c, uint16_t id, const uint8_t *body, size_t len)
 
     trace_atbm_wsm_take(id, len);
     c->xmited++;
-    if (c->iot && (id & 0x3f) != WSM_TX_REQ) {
-        atbm_iot_wsm(c, id, body, len);
+    if (c->iot) {
+        bool answered = (id & 0x3f) == WSM_TX_REQ ? atbm_tx(c, id, body, len)
+                                                  : atbm_iot_wsm(c, id, body,
+                                                                 len);
+
+        if (!answered) {
+            atbm_iot_input_posted(c);
+        }
         return;
     }
     switch (id & 0x3f) {
