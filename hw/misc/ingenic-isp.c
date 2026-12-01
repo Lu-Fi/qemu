@@ -11056,12 +11056,15 @@ static void isp_frame(void *opaque)
  * vendor's Zeratul kernel) when their first frame comes.
  *
  * So the rate decides, and the model stalls above MPLL / 2's 600 MHz,
- * whatever the gates. A gate shut with the divider set was not measured:
- * by its code a 7.4 kernel that streams on a T23N has the VPU gate (bit 0)
- * shut and 0x40000002 at its first frame, CLKGR1 not read on the board.
- * The model does not stall there, nor with a divider no one has written
- * (the CPM gives no rate for it). Rates between 600 and 1200 MHz are not
- * measured and no guest is known to set one: they stall here. The T31 has
+ * whatever the gates. Measured since on a T23N streaming under a 7.4
+ * kernel, the registers read every 100 ms: with the divider at 0x40000002
+ * it runs with CLKGR1 0x33f5 (the VPU gate, bit 0, shut and the IVDC's,
+ * bit 3, open) and with 0x33fd (both shut); with both open (0x33f4) and
+ * the divider forced to 0x60000000 before the stream starts it stalls
+ * within 100 ms of the sensor's stream on, and only a power cycle brings
+ * it back. Still not measured: a divider no one has written (the CPM
+ * gives no rate for it; no stall here) and the rates between 600 and
+ * 1200 MHz, which no guest is known to set (they stall here). The T31 has
  * no VPU divider there and was not measured.
  *
  * Which of the firmware's writes it stalls at is not known closer than

@@ -8,8 +8,8 @@
  * the divider at MPLL / 3 it runs. The kernels that stream on the part run
  * it at MPLL / 3 or, the vendor's Zeratul kernel, MPLL / 2 (0x40000001).
  *
- * Not measured, and no stall in the model: a gate shut with the divider
- * set, as a 7.4 kernel has it at its first frame.
+ * A gate shut with the divider set runs too: measured under a 7.4 kernel
+ * with MPLL / 3 and the VPU gate shut, and with both gates shut.
  *
  * Copyright (C) 2026 Alfonso Gamboa <gtxent@gmail.com>
  *
@@ -112,9 +112,10 @@ static const Case vpu_tests[] = {
     /* as its kernels have it at their first frame */
     { 0, 0x40000002, false },
     { 0, 0x40000001, false },
-    /* not measured */
+    /* a gate shut with the divider set: not measured at these two */
     { GATE_VPU, 0x60000002, false },
     { GATE_IVDC, 0x60000002, false },
+    /* measured on a T23N under a 7.4 kernel */
     { GATE_IVDC | GATE_VPU, 0x40000002, false },
 };
 
