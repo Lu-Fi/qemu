@@ -10,6 +10,12 @@
  * a port has, and 0x100 is read-only there. The T20's pull disable at 0x60
  * reads 0 and drops writes on the T21 and T30.
  *
+ * The pulls: a two-bit field a pin on the T21 and T30 (1 up, 2 down), an
+ * up and a down enable bit a pin from the T23 and T31 on, as a T21N's, a
+ * T23N's and a T31X's pads follow them. A pad named in float-pX reads 0
+ * while its pull-down is on; any other pad reads what outside holds on it,
+ * whatever its pulls.
+ *
  * Copyright (C) 2026 Alfonso Gamboa <gtxent@gmail.com>
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -139,6 +145,122 @@ static void test_pads(void)
     qtest_quit(qts);
 }
 
+static unsigned pin(QTestState *qts, unsigned port, unsigned bit)
+{
+    return qtest_readl(qts, GPIO + port * 0x1000) >> bit & 1;
+}
+
+/* Enable bits: PUEN at 0x110, PDEN at 0x120, set and clear ports */
+static void test_pull_split(void)
+{
+    QTestState *qts = qtest_init("-machine ingenic-t31 "
+                                 "-global ingenic-t31.soc-variant=t31x "
+                                 "-global ingenic-gpio.float-pb=0x08040000");
+    uint32_t pb = GPIO + 0x1000, b27 = 1u << 27, b18 = 1u << 18;
+
+    /* PB18, PB27 and PB28 reset pulled down: the floating two read so */
+    g_assert_cmphex(qtest_readl(qts, pb + 0x120), ==, 0x98060400);
+    g_assert_cmpuint(pin(qts, 1, 27), ==, 0);
+    g_assert_cmpuint(pin(qts, 1, 18), ==, 0);
+    g_assert_cmpuint(pin(qts, 1, 28), ==, 1);
+
+    /* no pull, up, down again: bit 27 of each register, no other pad's */
+    qtest_writel(qts, pb + 0x128, b27);
+    g_assert_cmpuint(pin(qts, 1, 27), ==, 1);
+    g_assert_cmpuint(pin(qts, 1, 18), ==, 0);
+    qtest_writel(qts, pb + 0x114, b27);
+    g_assert_cmphex(qtest_readl(qts, pb + 0x110), ==, 0x67094800 | b27);
+    g_assert_cmpuint(pin(qts, 1, 27), ==, 1);
+    qtest_writel(qts, pb + 0x118, b27);
+    qtest_writel(qts, pb + 0x124, b27);
+    g_assert_cmpuint(pin(qts, 1, 27), ==, 0);
+    /* the T21's field for PB27 is PB22's and PB23's pull-down here */
+    qtest_writel(qts, pb + 0x128, b27);
+    qtest_writel(qts, pb + 0x124, 2u << 22);
+    g_assert_cmpuint(pin(qts, 1, 27), ==, 1);
+    qtest_writel(qts, pb + 0x128, 2u << 22);
+
+    /* a falling edge interrupt on PB27 latches as its pull takes it low */
+    qtest_writel(qts, pb + 0x58, b27);
+    qtest_writel(qts, pb + 0x34, b27);
+    qtest_writel(qts, pb + 0x48, b27);
+    qtest_writel(qts, pb + 0x14, b27);
+    g_assert_cmphex(qtest_readl(qts, pb + 0x50) & b27, ==, 0);
+    qtest_writel(qts, pb + 0x124, b27);
+    g_assert_cmphex(qtest_readl(qts, pb + 0x50) & b27, ==, b27);
+    qtest_writel(qts, pb + 0x18, b27);
+    qtest_writel(qts, pb + 0x58, b27);
+
+    /* an output drives its own level, and outside can hold a pad low */
+    qtest_writel(qts, pb + 0x38, b18);
+    qtest_writel(qts, pb + 0x44, b18);
+    g_assert_cmpuint(pin(qts, 1, 18), ==, 1);
+    qtest_writel(qts, pb + 0x34, b18);
+    g_assert_cmpuint(pin(qts, 1, 18), ==, 0);
+    qtest_writel(qts, pb + 0x128, b18);
+    qtest_writel(qts, pb + 0x114, b18);
+    g_assert_cmpuint(pin(qts, 1, 18), ==, 1);
+    qtest_qmp_assert_success(qts, "{ 'execute': 'qom-set', 'arguments': "
+                             "{ 'path': '/machine/soc/gpio', "
+                             "'property': 'in-pb', 'value': %u } }", ~b18);
+    g_assert_cmpuint(pin(qts, 1, 18), ==, 0);
+    qtest_quit(qts);
+
+    /* no pad floats unless told: a pull-down leaves the pad as it reads */
+    qts = qtest_init("-machine ingenic-t31 "
+                     "-global ingenic-t31.soc-variant=t31x");
+    g_assert_cmpuint(pin(qts, 1, 27), ==, 1);
+    qtest_writel(qts, pb + 0x118, UINT32_MAX);
+    qtest_writel(qts, pb + 0x124, UINT32_MAX);
+    g_assert_cmphex(qtest_readl(qts, pb), ==, UINT32_MAX);
+    qtest_quit(qts);
+}
+
+/* Fields: pins 0-15 in 0x110, 16-31 in 0x120, 1 up and 2 down */
+static void test_pull_field(void)
+{
+    QTestState *qts = qtest_init("-machine ingenic-t21 "
+                                 "-global ingenic-t31.soc-variant=t21n "
+                                 "-global ingenic-gpio.float-pc=0x00020800");
+    uint32_t pc = GPIO + 0x2000;
+
+    /* PC17 resets pulled down, PC11 with no pull */
+    g_assert_cmphex(qtest_readl(qts, pc + 0x110), ==, 0x90050009);
+    g_assert_cmphex(qtest_readl(qts, pc + 0x120), ==, 0x0000002a);
+    g_assert_cmpuint(pin(qts, 2, 17), ==, 0);
+    g_assert_cmpuint(pin(qts, 2, 11), ==, 1);
+    /* PC16 and PC18 are pulled down too, and do not float */
+    g_assert_cmpuint(pin(qts, 2, 16), ==, 1);
+    g_assert_cmpuint(pin(qts, 2, 18), ==, 1);
+
+    qtest_writel(qts, pc + 0x114, 2u << 22);
+    g_assert_cmpuint(pin(qts, 2, 11), ==, 0);
+    qtest_writel(qts, pc + 0x118, 3u << 22);
+    qtest_writel(qts, pc + 0x114, 1u << 22);
+    g_assert_cmpuint(pin(qts, 2, 11), ==, 1);
+    qtest_writel(qts, pc + 0x118, 3u << 22);
+    g_assert_cmpuint(pin(qts, 2, 11), ==, 1);
+    /* bit 11 of 0x120, a T31's pull-down of the pad, is PC21's field */
+    qtest_writel(qts, pc + 0x124, 1u << 11);
+    g_assert_cmpuint(pin(qts, 2, 11), ==, 1);
+
+    qtest_writel(qts, pc + 0x120, 0x00000026);
+    g_assert_cmpuint(pin(qts, 2, 17), ==, 1);
+    qtest_writel(qts, pc + 0x120, 0x00000022);
+    g_assert_cmpuint(pin(qts, 2, 17), ==, 1);
+    qtest_writel(qts, pc + 0x120, 0x0000002a);
+    g_assert_cmpuint(pin(qts, 2, 17), ==, 0);
+    qtest_quit(qts);
+
+    /* the T20 has no pull-down to turn on: its pads read as before */
+    qts = qtest_init("-machine ingenic-t20 "
+                     "-global ingenic-gpio.float-pb=0xffffffff");
+    qtest_writel(qts, GPIO + 0x100 + 0x60, 0);
+    g_assert_cmphex(qtest_readl(qts, GPIO + 0x100) & 0x00060000, ==,
+                    0x00060000);
+    qtest_quit(qts);
+}
+
 int main(int argc, char **argv)
 {
     static const char *const names[] = { "t10", "t31", "t32", "t41", "a1" };
@@ -151,5 +273,7 @@ int main(int argc, char **argv)
         qtest_add_data_func(path, &resets[i], test_reset);
     }
     qtest_add_func("ingenic-gpio/pads", test_pads);
+    qtest_add_func("ingenic-gpio/pull/split", test_pull_split);
+    qtest_add_func("ingenic-gpio/pull/field", test_pull_field);
     return g_test_run();
 }
