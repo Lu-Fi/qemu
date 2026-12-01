@@ -740,6 +740,7 @@ F: os-wasm.c
 F: util/coroutine-wasm.c
 F: configs/meson/emscripten.txt
 F: tests/docker/dockerfiles/emsdk-wasm64-cross.docker
+F: scripts/run-emscripten.mjs
 
 Alpha Machines
 --------------
@@ -1585,6 +1586,7 @@ F: target/riscv/tcg/insn_trans/trans_xingenicaie.c.inc
 F: hw/sensor/opt3001.c
 F: contrib/ingenic/
 F: tests/qtest/ingenic-*.c
+F: chardev/char-wasm.c
 
 AICSemi AIC8800, AltoBeam ATBM60xx, Broadcom BCM4343x, HiSilicon Hi3881 and WS73V100, Huge-IC TXW901U, iComm-semi SSV6006C, MediaTek MT7601U, Realtek RTL8188/RTL8189/RTL8192F/RTL8733B, Seekwave SWT6621S and WuQi WQ9001 Wi-Fi, and the access point and client
 M: Alfonso Gamboa <gtxent@gmail.com>

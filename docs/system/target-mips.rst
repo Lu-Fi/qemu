@@ -132,8 +132,8 @@ Supported peripherals:
    with a WPA2 access point to join
    (``-device atbm6031,bus=msc1,netdev=...``) and a client for the
    chip's own access point (``client-netdev=...``)
--  SPI NAND on the flash controller, and the LZMA engines of the T32,
-   T33, T40 and T41
+-  SPI NAND on the flash controller, and the LZMA engines of the T23,
+   T32, T33, T40 and T41
 -  AES, DES, HASH and RSA engines; the RSA engine needs GMP to build
 -  Camera video on every T-series SoC and the T40 and T41: image
    sensors on I2C (``-device image-sensor``), every model thingino's
@@ -144,7 +144,7 @@ Supported peripherals:
 -  AHCI SATA (A1 only)
 -  Per-core INTC, Core OST and CCU on the XBurst2 family
 
-Blocks without a model, such as the NPUs, the LDC and the display
+Blocks without a model, such as the T40's LDC and the display
 outputs, are unimplemented stubs. The Ethernet MAC takes the netdev
 named ``n0``. ``contrib/ingenic/README.md``, shipped with the release
 binaries, covers video, audio, SPI NOR and NAND, the test inputs
@@ -163,6 +163,11 @@ the switch elsewhere needs ``-global ingenic-t31.sd-cd=PB29`` (the pin
 by name or as 32 * port + bit; ``ingenic-t40.`` for the T40 and T41,
 ``ingenic-a1.`` for the A1), and ``sd-cd=none`` wires it to no pin. The
 pin follows the monitor's ``eject`` and ``change``.
+
+``qemu-system-mipsel`` also builds for WebAssembly (wasm64) with
+Emscripten, to run under Node.js or in a browser; "Building for
+WebAssembly" in ``contrib/ingenic/README.md`` has the container, the
+configure line and what the TCG backend leaves out.
 
 .. _atbm-own-firmware:
 

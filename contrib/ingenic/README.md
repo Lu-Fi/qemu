@@ -67,6 +67,68 @@ fork's included:
 gh workflow run build-ingenic.yml --ref my-branch
 ```
 
+One more job, `wasm`, builds the WebAssembly emulator described below. It
+gates nothing: no other job waits on it, its failure does not fail the
+run, and what it uploads (`wasm64-qemu-system-mipsel`) is not a release
+asset.
+
+### Building for WebAssembly
+
+The tree builds `qemu-system-mipsel` for WebAssembly (wasm64) with
+Emscripten: QEMU's Emscripten host support, a few fixes to it, and a TCG
+backend (`tcg/wasm64`, Kohei Tokunaga's series) that interprets a
+translation block until it has run 6000 times and then compiles it to a
+WebAssembly module of its own. It is the source of the browser build of
+thingino images, <https://github.com/thingino/qemu-web>. The tree's
+Emscripten container has the compiler and the static libraries the build
+links (zlib, libffi, pixman, GMP, glib):
+
+```sh
+docker build -t qemu-wasm64 \
+    -f tests/docker/dockerfiles/emsdk-wasm64-cross.docker \
+    tests/docker/dockerfiles
+mkdir build-wasm emcache
+docker run --rm --user "$(id -u):$(id -g)" \
+    -e HOME=/tmp -e EM_CACHE=/emcache \
+    -v "$PWD:/src" -v "$PWD/build-wasm:/build" \
+    -v "$PWD/emcache:/emcache" -w /build qemu-wasm64 sh -ec '
+        emconfigure /src/configure --cpu=wasm64 --static \
+            --target-list=mipsel-softmmu \
+            --disable-docs --disable-tools --disable-plugins \
+            --disable-werror
+        ninja qemu-system-mipsel.js'
+```
+
+That leaves `qemu-system-mipsel.js` and `qemu-system-mipsel.wasm` in
+`build-wasm`. It has no user network (the container has no libslirp) and
+no FFmpeg for the A1's decoder.
+
+- Node.js: 23 or newer for wasm64; 24 is what it is tried on.
+  `node scripts/run-emscripten.mjs build-wasm/qemu-system-mipsel.js --
+  -M ingenic-t31 ...` runs it on a terminal, with the guest's files in a
+  package made by Emscripten's `file_packager.py` (`--preload`). The
+  monitor's `quit` does not end it: send the node process SIGINT.
+- A browser: one with 64-bit WebAssembly memory (memory64) and
+  `SharedArrayBuffer`, which the emulator's threads need, so the page has
+  to be cross-origin isolated (`Cross-Origin-Opener-Policy: same-origin`,
+  `Cross-Origin-Embedder-Policy: require-corp`).
+  `--enable-wasm64-32bit-address-limit` is the series' option for an
+  engine without memory64; it is not tried here.
+- Input: nothing can wait on a file descriptor there (`qemu_poll_ns()`
+  sleeps up to 1 ms and reports none ready), so the page or script hands
+  a chardev its bytes itself: the chardev's id into `qemu_wasm_chr_idbuf()`,
+  the bytes into `qemu_wasm_chr_inbuf()` (both in the exported `HEAPU8`),
+  then `qemu_wasm_chr_input(len)`, which returns how many the chardev's
+  front end took (`chardev/char-wasm.c`).
+- The backend does not implement these TCG operations and leaves them to
+  the generic expansions: deposit, unsigned extract and extract2, add and subtract with carry, not, andc, orc, eqv,
+  nand and nor, the double-word multiplies and divides and the high
+  halves of a multiply, the byte swaps, minimum and maximum, bit reversal,
+  lea, and 128-bit guest loads and stores.
+
+It is slow beside a native build: a thingino T31X image takes minutes to
+reach its shell under Node.js, and longer in a browser.
+
 ## Scripts
 
 | Script           | Purpose |
@@ -486,6 +548,15 @@ T32, its top register list on a T33 and a T32 Pro). The T33's three gc2063:
 -device image-sensor,model=gc2063,bus=i2c0,address=0x3f,input=2
 ```
 
+The T33's and T32 Pro's cores hand the driver its defog statistics too:
+once the driver has set its buffers (0xa210 to 0xa21c) the model fills
+the next of them at each frame's statistics with three 21-bit sums (B, G
+and R) for each of 10 x 18 zones and raises bit 10 of the system
+interrupt (0x30028), where `tisp_defog_get_data` reads them. This follows
+the driver alone: no T33 or T32 Pro has been measured for it, and 0xa20c
+(the buffers less one) and 0xa208 (the sums' right shift) are taken to
+work as the T41's 0xc28c and 0xc284 do (`ingenic-isp-stats-test`).
+
 The encoders behind them:
 
 | SoC                       | Encoders                 | Output             |
@@ -586,7 +657,14 @@ each by default), stopping at each until `libimp` has copied it. A T33L's
 core stops a little past a half, the bytes already in the next one and
 counted in the length: `bsfull-overshoot` on `ingenic-hera` is how far,
 33 by default (a T33L's first stop; 32 to 96 over the stops read), 0 for
-a stop at the half's end.
+a stop at the half's end (`ingenic-hera-bsfull-test`).
+On the T33 and the T32 Pro, 0x10168 and 0x1016c read where the last
+picture's reconstruction ended, in the ring where there is one: their
+`libimp` (2.0.2.1) reads the two after every picture and lists them as the
+next picture's reconstruction address and then its reference. A T32LQ
+reads 0 there, and so does the model's T32. The positions are the model's
+own, where its rows ended: silicon compresses its reconstruction, and what
+a T33L reads there was not captured (`ingenic-hera-odma-test`).
 `capture=DIR` on `ingenic-avpu` leaves each job's slice data, its NV12
 source and its settings (and, for a job coded as H.264 or H.265, here and on
 the Helix, HERA and RADIX, `<name>-<seq>.rec`: its reconstruction as NV12 of
@@ -1106,7 +1184,10 @@ the level each would drive at its pad, as a T31X, T40XP, T41NQ and T32LQ
 drive theirs at U-Boot. Each channel's output reads as QOM properties,
 `pwmN-level`, `pwmN-period-ns` and `pwmN-high-ns` (0 while the level
 holds), under `/machine/soc/tcu` and `/machine/soc/pwm`, and with `trace`
-set to a chardev each change is a JSON line:
+set to a chardev each change is a JSON line. A pad in its PWM function
+reads the channel's level; in any other function it reads what outside
+holds on it. On the T21, PWM6 is PC15's function 1, as a T21N has it, not
+function 0, where the data sheet lists it (`ingenic-pwm-pad-test`):
 
 ```bash
 qemu-system-mipsel -M ingenic-t41 ... \
@@ -1176,6 +1257,9 @@ hardware does with it, for the stock tx-isp and any other driver alike:
   banked part's as page << 8 | register), `_stream`, frames on or off,
   and `_exposure`, the integration time and gain as they change, on the
   parts whose exposure registers are known
+- `ingenic_ldc_read` and `ingenic_ldc_write`: each access to the LDC
+  engine (the T30's, the T32's and T33's, the T41's), with the model's
+  name, the offset and the value
 
 The model applies a shadow write at once: when silicon latches one, at
 frame start or a sync, is not modelled. Reads are most of a log (the
@@ -1418,7 +1502,11 @@ pointer that was never a kernel address) or in the first page, where the
 exception vectors are, by any address that memory answers at
 (`ingenic-msc: DMA to 0x000004d8, 512 bytes: in the first page`). The
 transfer still runs as the controller would run it; an SDIO driver
-handed an sk_buff of another kernel's layout shows up this way.
+handed an sk_buff of another kernel's layout shows up this way. The
+SDHCI's line is `sdhci: DMA to 0x000004d8, 512 bytes: below the machine's
+first DMA address`: its `dma-floor` property is the lowest address a
+buffer may have, one page on the Ingenic SoCs and 0, no such check, on
+any other machine.
 
 ## USB UVC camera
 
@@ -1815,7 +1903,12 @@ only, at a 256-byte aligned mtvec; the little core's misa reads 0x40000100
   gated, the core stops and its registers read 0. As on zero-riscy, wfi
   does not wake while interrupts are off (mstatus.MIE clear).
 - The T23's boots in DDR, where its SPL copies it (0x12220004 says where),
-  and sets its own vectors. Linux's stop is its software interrupt.
+  and sets its own vectors. Linux's stop is its software interrupt. Its
+  block's clock is the CPM's CLKGR0 bit 26, as the T31's: gated, every
+  word of the block reads 1 and drops writes (a T23N reads 1 at
+  0x12220004, the one word measured), and the model leaves the core
+  running. Bit 28, which the vendor loader opens before it releases the
+  core, has no measured effect and none here.
 - The T32's (and T33's) boots in DDR too, where its SPL copies it
   (0x12220004 says where), while bit 31 of 0x122200f0 holds it. The
   host's word in 0x12220008 is its local interrupt 16, bit 0 of 0x12220030
@@ -1888,6 +1981,54 @@ command; each poll reads across the socket, so that one loads both QEMUs.
 A T31 core reads its timer's count from its own clock rather than across
 the socket, so its delays do not load the SoC's QEMU.
 
+The firmware hands the VIC over stopped: it writes 0 and then 4 to
+VIC_CTRL, and all ones to the interrupt clear. On the T23 and the T31 a
+write of 4 stops the VIC, and the word then reads 0, which the tx-isp
+drivers' error handlers wait for before they write 1 again; what a write
+of 0 alone does is not measured and is no command here. A T31 frame that
+the stop cuts does not end: no more of it reaches the core, which raises
+no frame end for it. A vendor kernel requests the VIC's and the core's
+interrupts before its handlers can serve them, and span or oopsed there
+when the VIC ran on. Which of the firmware's writes ends the frame on a
+T31X is not measured; the model ties it to the VIC's stop
+(`ingenic-vic-stop-test`).
+
+The T23's loader unpacks the kernel with the LZMA engine inside the IVDC
+(0x132f0000), which the model holds to the states a T23N has. It unpacks
+with CLKGR1 bits 3 (IVDC) and 0 (VPU) clear, bit 0 of the IVDC's 0x5c set
+and the VPU divider (CPM 0x30) at the vendor loader's 0x60000002, MPLL / 3
+or 400 MHz. With the divider as U-Boot's clock driver parks it,
+0x60000000 or the bare MPLL, a run ends at status 0x7881 with nothing
+written (a T23N writes wrong output), the words read 0x00007401 once it
+is switched off, and `-d guest_errors` says `ingenic-lzma: started with
+the VPU clock above 400 MHz`. The model's own choices, not measured: any
+rate above 400 MHz counts as too fast, a shut gate reads 1 and drops
+writes as the IVDC around it does, and a start with 0x5c bit 0 clear does
+nothing, which is logged too (`ingenic-lzma-t23-test`).
+
+The VPU divider also decides whether a T23's ISP runs. A T23N whose first
+frame reaches the ISP core with the divider at the bare MPLL (0x60000000,
+1200 MHz) stalls whole: nothing more from the firmware or the MIPS core,
+INTC source 30 pending, and only a power cycle brings it back. The model
+stalls at a divider above 600 MHz: the first frame to reach the core
+raises the VIC's status and stops every CPU until a reset, the linked
+RISC-V core's too, and `-d guest_errors` says why:
+
+```
+ingenic-isp: a frame reached the T23's core with the VPU divider (CPM 0x30) above 600 MHz: the SoC stalls; only a reset recovers
+```
+
+The CLKGR1 gates play no part. Measured on a T23N: at 0x60000000 it
+stalls with the IVDC and VPU gates both shut, either one open and both
+open under the Zeratul firmware, and with both open under a streaming 7.4
+kernel; it runs at 0x60000002 with both gates open (0x5c bit 0 set or
+clear), and at 0x40000002 with the VPU gate shut and with both shut. The
+600 MHz line is the model's: the vendor Zeratul kernels stream at
+0x40000001 (MPLL / 2), and the rates between 600 and 1200 MHz, which no
+guest is known to set, are not measured and stall here. A divider no one
+has written does not stall. The T31 has no such divider and was not
+measured (`ingenic-isp-vpu-test`).
+
 The T21's manual and kernel name a RISC-V clock gate and interrupt, and a
 T21N has the T31's timer page at 0x12220000 and its control page at
 0x12211000, but no SRAM, and its core never ran there. The T10, T20 and
@@ -1918,6 +2059,8 @@ model computes them the same way for any `efuse-chipid`:
 A T30Z, a T31ZX (a Wyze Cam Pan v2) and a T23DL read so, word for word;
 word 13 reads 0 on parts sold for other firmware (a T31X, a T23DL).
 `-global ingenic-t31.efuse-word13=<n>` sets word 13 on any of these SoCs.
+A T23ZN's type word (0x13540238) reads 0x77771111, as on a camera, with
+its word 13 non-zero.
 
 The T41's fast-boot SPLs also compare SUBSOCTYPE2's lower half with their
 own part's code and print "error ddr_check" for one they do not know: it
@@ -2141,6 +2284,17 @@ T41, which shows it twice in its window. The NNDMA addresses it by offset,
 the L2's share included: AI code built for a 128 KiB L2 that writes there
 on a T40 left at 512 KiB corrupts the cache on silicon, and the model logs
 a guest error.
+
+The engine's QSUM command hands back its 8 output pixels in the order
+registers 0x48 and 0x49 give: nibble k names the pixel that place k takes,
+0x3210 and 0x7654 from reset. Venus 0.1.2.5 writes 0x5410 and 0x7632 for a
+layer with 8-bit outputs and no table. Checked against silicon with that
+order and the reset one: a ReLU6 YOLOv5n gives a T41NQ's three heads byte
+for byte, Ingenic's personvehiclepetDet finds the T41NQ's objects and the
+T40's yolov5s gives a T40XP's outputs. Not checked on a part: any other
+order, bit 3 of a nibble, and whether the order also holds for the sums
+NNDRD 0x00 to 0x0f read. `ingenic-nna-test` reads marker pixels back in
+both orders.
 
 ## A1 media blocks
 
