@@ -141,14 +141,27 @@ static const IngenicGpioPwmPad ingenic_gpio_pwm_legacy[] = {
  * platform.c:873). The T21 has no PWM on PC8 and PC9, whose vendor
  * PWM_PORTC_BIT macros are the T20's: on a T21N with channels 2 and 3 at
  * 1 Hz, PC11 and PC12 in function 1 toggled (95 and 96 of 200 PIN samples
- * high) and PC8 and PC9 in function 0 stayed high (200 of 200). The T30's
- * PC8 and PC9 are not checked on silicon.
+ * high) and PC8 and PC9 in function 0 stayed high (200 of 200).
+ *
+ * The T21's table is a T21N's, measured 2026-11-30: each channel at 10 Hz,
+ * 25 % then 75 % high, read back through PXPIN, the pad flat while only
+ * another channel runs. PB17, PC17 (channel 0) and PC18 (1) carry theirs
+ * in function 0, PC11 to PC16 (2 to 7) in function 1. The data sheet puts
+ * PWM6 first in PC15's function list, which would be function 0, and is
+ * wrong: PC15 carries nothing in function 0 and channel 6 in function 1,
+ * where the vendor's PWM module puts every channel from 2 up. PB17 in
+ * function 1 and PC8 and PC9 in function 0 carry nothing. PB18 (a key on
+ * the board measured) is the data sheet's and the vendor's.
+ *
+ * The T30's pads all toggled on a T30X (2026-11-28) with their channel at
+ * 10 Hz and 50 %, and lay flat with it off: one duty, so less of a proof
+ * than the T21's.
  */
 static const IngenicGpioPwmPad ingenic_gpio_pwm_t21[] = {
     { PB(17), 0, 0 }, { PB(18), 0, 1 },
     { PC(17), 0, 0 }, { PC(18), 0, 1 },
     { PC(11), 1, 2 }, { PC(12), 1, 3 }, { PC(13), 1, 4 }, { PC(14), 1, 5 },
-    { PC(15), 0, 6 }, { PC(16), 1, 7 }, { 0xff }
+    { PC(15), 1, 6 }, { PC(16), 1, 7 }, { 0xff }
 };
 static const IngenicGpioPwmPad ingenic_gpio_pwm_t30[] = {
     { PB(17), 0, 0 }, { PB(18), 0, 1 }, { PC(8), 0, 2 }, { PC(9), 0, 3 },

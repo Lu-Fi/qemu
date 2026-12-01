@@ -77,8 +77,8 @@ static const Pad legacy_pads[] = {
 };
 static const Pad t21_pads[] = {
     { PB(17), 0, 0 }, { PC(17), 0, 0 }, { PC(18), 0, 1 },
-    { PC(11), 1, 2 }, { PC(12), 1, 3 }, { PC(14), 1, 5 },
-    { PC(15), 0, 6 }, { PC(16), 1, 7 },
+    { PC(11), 1, 2 }, { PC(12), 1, 3 }, { PC(13), 1, 4 }, { PC(14), 1, 5 },
+    { PC(15), 1, 6 }, { PC(16), 1, 7 },
 };
 static const Pad t30_pads[] = {
     { PB(18), 0, 1 }, { PC(9), 0, 3 }, { PC(11), 1, 0 }, { PC(18), 1, 7 },
@@ -290,35 +290,63 @@ static void test_pads(const void *data)
     qtest_quit(qts);
 }
 
-/* The T21 has no PWM on PC8 and PC9: in function 0 they read their GPIO */
-static void test_t21_no_pc8(void)
+/*
+ * Functions measured to carry no PWM, with the channel a data sheet or a
+ * vendor macro puts there running: PB17 in function 1 on a T20X, T21N,
+ * T23N and T31X, PC8 and PC9 (the T20's pads) and PC15 in function 0 on a
+ * T21N, PB28 in function 0 on a T23N. They read what outside holds on them.
+ */
+static const struct {
+    const char *machine;
+    Pad pad;
+} empty[] = {
+    { "ingenic-t20", { PB(17), 1, 0 } },
+    { "ingenic-t21", { PB(17), 1, 0 } },
+    { "ingenic-t21", { PC(8), 0, 2 } },
+    { "ingenic-t21", { PC(9), 0, 3 } },
+    { "ingenic-t21", { PC(15), 0, 6 } },
+    { "ingenic-t23", { PB(17), 1, 0 } },
+    { "ingenic-t23", { PB(28), 0, 3 } },
+    { "ingenic-t31", { PB(17), 1, 0 } },
+};
+
+static void set_outside(QTestState *qts, unsigned port, uint32_t value)
 {
-    const Case *c = &cases[2];
+    g_autofree char *prop = g_strdup_printf("in-p%c", 'a' + port);
+
+    qtest_qmp_assert_success(qts, "{ 'execute': 'qom-set', 'arguments': "
+                             "{ 'path': '/machine/soc/gpio', "
+                             "'property': %s, 'value': %u } }", prop, value);
+}
+
+static void test_empty(const void *data)
+{
+    const Case *c = data;
     QTestState *qts = start(c);
-    unsigned pins[] = { PC(8), PC(9) };
 
-    g_assert_cmpstr(c->machine, ==, "ingenic-t21");
-    run(qts, c, 2);
-    run(qts, c, 3);
-    for (unsigned i = 0; i < 2; i++) {
-        int64_t tick = chan_out(qts, c, 2 + i, "period-ns") / PERIOD;
+    for (unsigned i = 0; i < ARRAY_SIZE(empty); i++) {
+        const Pad *p = &empty[i].pad;
+        int64_t tick;
 
-        mux(qts, c, pins[i], 0);
+        if (strcmp(empty[i].machine, c->machine)) {
+            continue;
+        }
+        run(qts, c, p->chan);
+        tick = chan_out(qts, c, p->chan, "period-ns") / PERIOD;
+        mux(qts, c, p->pin, p->func);
         for (unsigned k = 0; k < 2 * PERIOD; k++) {
-            g_assert_cmpuint(pin_level(qts, c, pins[i]), ==, 1);
+            g_assert_cmpuint(pin_level(qts, c, p->pin), ==, 1);
             qtest_clock_step(qts, tick);
         }
         /* what outside holds on the pad shows, not the channel */
-        qtest_qmp_assert_success(qts, "{ 'execute': 'qom-set', 'arguments': "
-                                 "{ 'path': '/machine/soc/gpio', "
-                                 "'property': 'in-pc', 'value': 0 } }");
+        set_outside(qts, p->pin / 32, 0);
         for (unsigned k = 0; k < 2 * PERIOD; k++) {
-            g_assert_cmpuint(pin_level(qts, c, pins[i]), ==, 0);
+            g_assert_cmpuint(pin_level(qts, c, p->pin), ==, 0);
             qtest_clock_step(qts, tick);
         }
-        qtest_qmp_assert_success(qts, "{ 'execute': 'qom-set', 'arguments': "
-                                 "{ 'path': '/machine/soc/gpio', "
-                                 "'property': 'in-pc', 'value': 4294967295 } }");
+        set_outside(qts, p->pin / 32, UINT32_MAX);
+        stop(qts, c, p->chan);
+        mux(qts, c, p->pin, -1);
     }
     qtest_quit(qts);
 }
@@ -333,6 +361,15 @@ int main(int argc, char **argv)
 
         qtest_add_data_func(path, &cases[i], test_pads);
     }
-    qtest_add_func("ingenic-pwm-pad/t21-no-pc8", test_t21_no_pc8);
+    for (unsigned i = 0; i < ARRAY_SIZE(cases); i++) {
+        const char *m = cases[i].machine;
+        g_autofree char *path = g_strdup_printf("ingenic-pwm-pad/empty/%s",
+                                                m + 8);
+
+        if (!strcmp(m, "ingenic-t20") || !strcmp(m, "ingenic-t21") ||
+            !strcmp(m, "ingenic-t23") || !strcmp(m, "ingenic-t31")) {
+            qtest_add_data_func(path, &cases[i], test_empty);
+        }
+    }
     return g_test_run();
 }
