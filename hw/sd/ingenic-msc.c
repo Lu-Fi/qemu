@@ -46,6 +46,9 @@
 #include "migration/vmstate.h"
 #include "hw/core/irq.h"
 #include "system/physmem.h"
+#include "system/address-spaces.h"
+#include "system/memory.h"
+#include "qemu/rcu.h"
 
 /* Registers */
 #define MSC_CTRL        0x000
@@ -79,6 +82,8 @@
 #define DMAC_COMMON             (DMAC_DMAEN | DMAC_DMASEL)
 #define DMACMD_LINK             (1 << 0)
 #define DMACMD_ENDI             (1 << 1)
+/* the page of the exception vectors, where no kernel has a buffer */
+#define MSC_DMA_FLOOR           0x1000
 
 /* IFLG bits the interrupt-driven kernel driver completes on */
 #define IFLG_DMA_DATA_DONE      (1u << 31)
@@ -180,6 +185,42 @@ static void ingenic_msc_update_irq(IngenicMscState *s)
 }
 
 /*
+ * Where a transfer's descriptor says its data is. The controller moves it
+ * wherever that points, so a driver handed a bad buffer (one that is not a
+ * kernel address comes out of virt_to_phys() far above the RAM, a NULL
+ * with an offset lands on the exception vectors in the first page) gets
+ * nothing or loses the vectors, quietly. Say so; the transfer runs as it
+ * would.
+ */
+static void ingenic_msc_dma_check(hwaddr addr, uint32_t len, bool to_mem)
+{
+    hwaddr xlat, xlat0, l = len, l0 = 1;
+    MemoryRegion *mr;
+    const char *why = NULL;
+
+    if (!qemu_loglevel_mask(LOG_GUEST_ERROR)) {
+        return;
+    }
+    RCU_READ_LOCK_GUARD();
+    mr = address_space_translate(&address_space_memory, addr, &xlat, &l,
+                                 to_mem, MEMTXATTRS_UNSPECIFIED);
+    if (!memory_region_is_ram(mr) || l < len) {
+        why = "not in RAM";
+    } else if (mr == address_space_translate(&address_space_memory, 0, &xlat0,
+                                             &l0, to_mem,
+                                             MEMTXATTRS_UNSPECIFIED) &&
+               xlat < MSC_DMA_FLOOR) {
+        /* by its own address or by another the same memory answers at */
+        why = "in the first page";
+    }
+    if (why) {
+        qemu_log_mask(LOG_GUEST_ERROR, "ingenic-msc: DMA %s 0x%08" HWADDR_PRIx
+                      ", %u bytes: %s\n", to_mem ? "to" : "from", addr, len,
+                      why);
+    }
+}
+
+/*
  * Descriptor DMA (DMAC/DMANDA, jzmmc v12): the kernel driver builds a
  * chain of {next, addr, len, cmd} descriptors in RAM, points DMANDA at
  * the first and sets DMAC.DMAEN. Data commands prefetch reads into
@@ -213,6 +254,8 @@ static void ingenic_msc_dma_run(IngenicMscState *s)
 
         if (n) {
             g_autofree uint8_t *buf = g_malloc(n);
+
+            ingenic_msc_dma_check(da, n, !s->data_is_write);
             if (s->data_is_write) {
                 physical_memory_read(da, buf, n);
                 for (i = 0; i < n; i++) {

@@ -29,6 +29,7 @@
 #define RXFIFO          0x38
 #define TXFIFO          0x3c
 #define DMAC            0x44
+#define DMANDA          0x48
 #define RTCNT           0x5c
 
 #define STAT_AFULL      (1u << 10)
@@ -63,6 +64,7 @@
 #define REQ_RX          0x1b
 
 #define BUF             0x00200000
+#define DESC            0x00300000
 #define BLOCKS          8
 
 static char *img_path;
@@ -89,12 +91,12 @@ static uint32_t cmd(QTestState *qts, uint32_t index, uint32_t arg,
 }
 
 /* A card in transfer state, 512-byte blocks */
-static QTestState *card_init(void)
+static QTestState *card_init_args(const char *args)
 {
     QTestState *qts = qtest_initf("-machine ingenic-t31 "
                                   "-global ingenic-t31.soc-variant=t31x "
-                                  "-drive file=%s,if=sd,format=raw",
-                                  img_path);
+                                  "-drive file=%s,if=sd,format=raw %s",
+                                  img_path, args);
     uint32_t rca;
 
     qtest_writel(qts, PDMA_DMAC, 1);
@@ -113,6 +115,11 @@ static QTestState *card_init(void)
     cmd(qts, 16, 512, R1);
     qtest_writel(qts, MSC0 + BLKLEN, 512);
     return qts;
+}
+
+static QTestState *card_init(void)
+{
+    return card_init_args("");
 }
 
 static void ch_start(QTestState *qts, uint32_t dsa, uint32_t dta,
@@ -227,6 +234,67 @@ static void test_tx(void)
     qtest_quit(qts);
 }
 
+/* One block read by the MSC's own DMA, through a descriptor in RAM */
+static void desc_read(QTestState *qts, uint32_t addr)
+{
+    qtest_writel(qts, DESC, 0);
+    qtest_writel(qts, DESC + 4, addr);
+    qtest_writel(qts, DESC + 8, 512);
+    qtest_writel(qts, DESC + 12, 2);
+    qtest_writel(qts, MSC0 + NOB, 1);
+    qtest_writel(qts, MSC0 + DMANDA, DESC);
+    qtest_writel(qts, MSC0 + DMAC, 1);
+    cmd(qts, 17, 0, R1_READ);
+    g_assert_cmphex(qtest_readl(qts, MSC0 + IFLG) & IFLG_DMA_DONE, ==,
+                    IFLG_DMA_DONE);
+}
+
+static unsigned count(const char *s, const char *sub)
+{
+    unsigned n = 0;
+
+    for (s = strstr(s, sub); s; s = strstr(s + 1, sub)) {
+        n++;
+    }
+    return n;
+}
+
+/*
+ * A descriptor whose buffer is in the first page (a driver's NULL with an
+ * offset) or not in RAM (what virt_to_phys() makes of a small number) is
+ * a guest error in the log; the transfers run all the same
+ */
+static void test_bad_buffer(void)
+{
+    g_autofree char *path = NULL;
+    g_autofree char *args = NULL;
+    g_autofree char *log = NULL;
+    int fd = g_file_open_tmp("ingenic-msc-log-XXXXXX", &path, NULL);
+    QTestState *qts;
+
+    g_assert(fd >= 0);
+    close(fd);
+    args = g_strdup_printf("-d guest_errors -D %s", path);
+    qts = card_init_args(args);
+
+    desc_read(qts, BUF);
+    for (int i = 0; i < 128; i++) {
+        g_assert_cmphex(qtest_readl(qts, BUF + 4 * i), ==, pattern(i));
+    }
+    desc_read(qts, 0x4d8);
+    g_assert_cmphex(qtest_readl(qts, 0x4d8), ==, pattern(0));
+    desc_read(qts, 0x800004d8);
+    qtest_quit(qts);
+
+    g_assert(g_file_get_contents(path, &log, NULL, NULL));
+    g_assert_nonnull(strstr(log, "ingenic-msc: DMA to 0x000004d8, 512 bytes: "
+                                 "in the first page"));
+    g_assert_nonnull(strstr(log, "ingenic-msc: DMA to 0x800004d8, 512 bytes: "
+                                 "not in RAM"));
+    g_assert_cmpuint(count(log, "ingenic-msc: DMA"), ==, 2);
+    unlink(path);
+}
+
 int main(int argc, char **argv)
 {
     int fd, ret;
@@ -246,6 +314,7 @@ int main(int argc, char **argv)
     qtest_add_func("ingenic-msc-dma/no-request", test_no_request);
     qtest_add_func("ingenic-msc-dma/rx", test_rx);
     qtest_add_func("ingenic-msc-dma/tx", test_tx);
+    qtest_add_func("ingenic-msc-dma/bad-buffer", test_bad_buffer);
     ret = g_test_run();
     unlink(img_path);
     g_free(img_path);

@@ -31,6 +31,7 @@
 #include "hw/core/irq.h"
 #include "hw/core/qdev-properties.h"
 #include "system/dma.h"
+#include "qemu/rcu.h"
 #include "qemu/timer.h"
 #include "qemu/bitops.h"
 #include "hw/sd/sdhci.h"
@@ -714,6 +715,40 @@ static void sdhci_advance_sdma_address(SDHCIState *s, uint32_t bytes)
     }
 }
 
+/*
+ * Where a driver says a transfer's data is. The controller moves it
+ * wherever that points, so a bad buffer address costs the guest its data
+ * or its memory, quietly. Say so; the transfer runs as it would.
+ */
+static void sdhci_dma_check(SDHCIState *s, dma_addr_t addr, dma_addr_t len,
+                            bool to_mem)
+{
+    hwaddr xlat, xlat0, l = len, l0 = 1;
+    MemoryRegion *mr;
+    const char *why = NULL;
+
+    if (!len || !qemu_loglevel_mask(LOG_GUEST_ERROR)) {
+        return;
+    }
+    RCU_READ_LOCK_GUARD();
+    mr = address_space_translate(s->dma_as, addr, &xlat, &l, to_mem,
+                                 MEMTXATTRS_UNSPECIFIED);
+    if (!memory_region_is_ram(mr) || l < len) {
+        why = "not in RAM";
+    } else if (s->dma_floor &&
+               mr == address_space_translate(s->dma_as, 0, &xlat0, &l0,
+                                             to_mem, MEMTXATTRS_UNSPECIFIED) &&
+               xlat < s->dma_floor) {
+        /* by its own address or by another the same memory answers at */
+        why = "below the machine's first DMA address";
+    }
+    if (why) {
+        qemu_log_mask(LOG_GUEST_ERROR, "sdhci: DMA %s 0x%08" PRIx64 ", %"
+                      PRIu64 " bytes: %s\n", to_mem ? "to" : "from",
+                      (uint64_t)addr, (uint64_t)len, why);
+    }
+}
+
 /* Multi block SDMA transfer */
 static void sdhci_sdma_transfer_multi_blocks(SDHCIState *s)
 {
@@ -756,6 +791,8 @@ static void sdhci_sdma_transfer_multi_blocks(SDHCIState *s)
                     s->blkcnt--;
                 }
             }
+            sdhci_dma_check(s, sdhci_sdma_address(s), s->data_count - begin,
+                            true);
             dma_memory_write(s->dma_as, sdhci_sdma_address(s),
                              &s->fifo_buffer[begin],
                              s->data_count - begin, MEMTXATTRS_UNSPECIFIED);
@@ -778,6 +815,8 @@ static void sdhci_sdma_transfer_multi_blocks(SDHCIState *s)
                 s->data_count = block_size;
                 boundary_count -= block_size - begin;
             }
+            sdhci_dma_check(s, sdhci_sdma_address(s), s->data_count - begin,
+                            false);
             dma_memory_read(s->dma_as, sdhci_sdma_address(s),
                             &s->fifo_buffer[begin],
                             s->data_count - begin, MEMTXATTRS_UNSPECIFIED);
@@ -814,10 +853,12 @@ static void sdhci_sdma_transfer_single_block(SDHCIState *s)
 
     if (s->trnmod & SDHC_TRNS_READ) {
         sdbus_read_data(&s->sdbus, s->fifo_buffer, datacnt);
+        sdhci_dma_check(s, sdhci_sdma_address(s), datacnt, true);
         dma_memory_write(s->dma_as, sdhci_sdma_address(s),
                          s->fifo_buffer, datacnt,
                          MEMTXATTRS_UNSPECIFIED);
     } else {
+        sdhci_dma_check(s, sdhci_sdma_address(s), datacnt, false);
         dma_memory_read(s->dma_as, sdhci_sdma_address(s),
                         s->fifo_buffer, datacnt,
                         MEMTXATTRS_UNSPECIFIED);
@@ -969,6 +1010,8 @@ static void sdhci_do_adma(SDHCIState *s)
                         s->data_count = block_size;
                         length -= block_size - begin;
                     }
+                    sdhci_dma_check(s, dscr.addr, s->data_count - begin,
+                                    true);
                     res = dma_memory_write(s->dma_as, dscr.addr,
                                            &s->fifo_buffer[begin],
                                            s->data_count - begin,
@@ -998,6 +1041,8 @@ static void sdhci_do_adma(SDHCIState *s)
                         s->data_count = block_size;
                         length -= block_size - begin;
                     }
+                    sdhci_dma_check(s, dscr.addr, s->data_count - begin,
+                                    false);
                     res = dma_memory_read(s->dma_as, dscr.addr,
                                           &s->fifo_buffer[begin],
                                           s->data_count - begin,
@@ -1813,6 +1858,7 @@ static const Property sdhci_sysbus_properties[] = {
     DEFINE_PROP_BOOL("wp-inverted", SDHCIState,
                      wp_inverted, false),
     DEFINE_PROP_BOOL("cd-tied", SDHCIState, cd_tied, false),
+    DEFINE_PROP_UINT64("dma-floor", SDHCIState, dma_floor, 0),
     DEFINE_PROP_STRING("bus-name", SDHCIState, bus_name),
 };
 
