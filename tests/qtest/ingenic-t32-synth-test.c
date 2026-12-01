@@ -17,7 +17,6 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "qemu/osdep.h"
-#include <sys/wait.h>
 #include "libqtest.h"
 
 #define CPM          0x10000000u
@@ -69,18 +68,6 @@ static const uint8_t op[] = {
     0x05, 0x4e, 0x23, 0xa0, 0xc3, 0x01, 0x01, 0xa0,
 };
 
-static bool riscv32_path(char **out)
-{
-    g_autofree char *bin_dir = g_path_get_dirname(getenv("QTEST_QEMU_BINARY"));
-    char *rv = g_build_filename(bin_dir, "qemu-system-riscv32", NULL);
-    if (!g_file_test(rv, G_FILE_TEST_IS_EXECUTABLE)) {
-        g_free(rv);
-        return false;
-    }
-    *out = rv;
-    return true;
-}
-
 static void fill_addr(QTestState *s, uint32_t base, int words)
 {
     for (int i = 0; i < words; i++) {
@@ -118,29 +105,26 @@ static void test_synth(void)
         { 0x0a0, 0x120 }, { 0x0b0, 0x130 }, { 0x140, 0x300 }, { 0x150, 0x310 },
         { 0x190, 0x390 }, { 0x1a0, 0x3a0 }, { 0x1e0, 0x420 }, { 0x1f0, 0x430 },
     };
-    g_autofree char *rv = NULL;
+    g_autofree char *bin_dir = g_path_get_dirname(getenv("QTEST_QEMU_BINARY"));
+    g_autofree char *rv = g_build_filename(bin_dir, "qemu-system-riscv32",
+                                           NULL);
+    g_autofree char *dir = NULL;
+    g_autofree char *sock = NULL;
+    g_autofree char *args = NULL;
+    QTestState *soc, *core;
+    uint32_t tohost = 0;
     int u = 0;
 
-    if (!riscv32_path(&rv)) {
+    if (!g_file_test(rv, G_FILE_TEST_IS_EXECUTABLE)) {
         g_test_skip("no qemu-system-riscv32 to link the TNPU core");
         return;
     }
-
-    g_autofree char *ddrf = NULL;
-    int fd = g_file_open_tmp("ingenic-t32-synth-ddr-XXXXXX", &ddrf, NULL);
-    g_assert_cmpint(fd, >=, 0);
-    g_assert_cmpint(ftruncate(fd, 0x8000000), ==, 0);
-    close(fd);
-
-    g_autofree char *dir = g_dir_make_tmp("ingenic-t32-synth-XXXXXX", NULL);
-    g_autofree char *sock = g_build_filename(dir, "tnpu.sock", NULL);
-    g_autofree char *errf = g_build_filename(dir, "core.err", NULL);
-
-    QTestState *soc = qtest_initf(
-        "-machine ingenic-t32,memory-backend=ddr -m 128M "
-        "-object memory-backend-file,id=ddr,size=128M,mem-path=%s,share=on "
-        "-chardev socket,id=tnpu,path=%s,server=on,wait=off "
-        "-global ingenic-tnpu.chardev=tnpu", ddrf, sock);
+    dir = g_dir_make_tmp("ingenic-t32-synth-XXXXXX", NULL);
+    sock = g_build_filename(dir, "tnpu.sock", NULL);
+    soc = qtest_initf("-machine ingenic-t32,memory-backend=ddr -m 128M "
+                      "-object memory-backend-shm,id=ddr,size=128M "
+                      "-chardev socket,id=tnpu,path=%s,server=on,wait=off "
+                      "-global ingenic-tnpu.chardev=tnpu", sock);
 
     /* synthetic input and cleared output in shared DDR */
     fill_addr(soc, SRC, 512);
@@ -157,42 +141,22 @@ static void test_synth(void)
     /* op program into the window; CRER = window boots the core at +0x80 */
     qtest_memwrite(soc, WINDOW + STUB_OFF, op, sizeof(op));
     qtest_writel(soc, CCU + CCU_CRER, WINDOW);
-
-    pid_t core = fork();
-    g_assert_cmpint(core, >=, 0);
-    if (core == 0) {
-        g_autofree char *m = g_strdup_printf("ingenic-tnpu,socket=%s", sock);
-        if (!freopen(errf, "w", stderr)) {
-            _exit(126);
-        }
-        dup2(fileno(stderr), fileno(stdout));
-        execl(rv, rv, "-M", m, "-display", "none", "-nographic", (char *)NULL);
-        _exit(127);
-    }
-
-    /* pump the SoC event loop so the core connects (HELLO) before release */
-    for (int k = 0; k < 60; k++) {
-        (void)qtest_readl(soc, CCU + 0x00);
-        g_usleep(50000);
-    }
     qtest_writel(soc, CCU + CCU_SRESET, 0x80000000u);
     qtest_writel(soc, CCU + CCU_SRESET, 0);
 
-    uint32_t tohost = 0;
-    int i;
-    for (i = 0; i < 100; i++) {
+    /*
+     * The core, its CPU running: the SoC answers its hello with the clock
+     * and the release, so it starts the program as soon as it has linked
+     */
+    g_setenv("QTEST_QEMU_BINARY_TNPU", rv, true);
+    args = g_strdup_printf("-machine ingenic-tnpu,socket=%s -accel tcg", sock);
+    core = qtest_init_ext("QTEST_QEMU_BINARY_TNPU", args, NULL, true);
+    for (int i = 0; i < 3000 && tohost != 1; i++) {
+        g_usleep(10 * 1000);
         tohost = qtest_readl(soc, CCU + CCU_TOHOST);
-        if (tohost == 1) {
-            break;
-        }
-        g_usleep(100000);
     }
-    g_test_message("TOHOST=%u after %d ticks", tohost, i);
-
-    kill(core, SIGKILL);
-    waitpid(core, NULL, 0);
-
     g_assert_cmphex(tohost, ==, 1);
+
     for (uint32_t off = 0; off < 0x400; off += 16) {
         if (u < ARRAY_SIZE(units) && units[u].off == off) {
             check_unit(soc, off, units[u++].from);
@@ -201,9 +165,9 @@ static void test_synth(void)
         }
     }
 
+    qtest_quit(core);
     qtest_quit(soc);
     unlink(sock);
-    unlink(ddrf);
     rmdir(dir);
 }
 
