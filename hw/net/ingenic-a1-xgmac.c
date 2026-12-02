@@ -8,11 +8,12 @@
  * channel 0 with descriptor-based TX/RX (checksum insertion, TCP
  * segmentation, header split) and interrupts.
  *
- * Measured on an A1N: VERSION, and what mainline stmmac prints at probe
- * (checksum offload both ways, advanced timestamping, TSO and header
- * split, 8 L3/L4 filters, no safety features, no flexible RX parser).
- * The remaining feature fields are the databook's defaults for those
- * options and what the drivers need.
+ * Measured on an A1N: VERSION and HW_FEATURE0..3, returned as read. The
+ * core has one queue and one DMA channel each way, so the features the
+ * model lacks (RSS, VLAN insertion and hash filtering, EEE, PTP offload,
+ * flow control) are advertised but only matter once a driver enables
+ * them, which stmmac does not on a plain DT probe. HW_FEATURE4 was not
+ * read.
  *
  * Copyright (C) 2026 Alfonso Gamboa <gtxent@gmail.com>
  *
@@ -656,23 +657,14 @@ static uint64_t xgmac_read(void *opaque, hwaddr offset, unsigned size)
     case XGMAC_VERSION:
         return XGMAC_VERSION_VALUE;
     case XGMAC_HW_FEATURE0:
-        /*
-         * PHYSEL 2 and RX/TX checksum and advanced timestamp are from
-         * the A1N; also SMA (MDIO), MMC counters and GMII/10/100.
-         */
-        return 0x01015122;
+        return 0xcb7d733f;
     case XGMAC_HW_FEATURE1:
-        /*
-         * 8 L3/L4 filters, TSO and header split (A1N); 3 = 256-bin hash
-         * table, 4 KiB FIFOs, 32-bit DMA addresses.
-         */
-        return 0x43060145;
+        return 0x411e3926;
     case XGMAC_HW_FEATURE2:
-        /* one DMA channel and one queue each way */
         return 0x00000000;
     case XGMAC_HW_FEATURE3:
+        return 0x00032101;
     case XGMAC_HW_FEATURE4:
-        /* no safety features, flexible RX parser, EST, FPE or TBS */
         return 0x00000000;
     case XGMAC_MDIO_DATA:
         /* BUSY always clear - transactions complete synchronously */

@@ -173,26 +173,15 @@ static void test_tx_new_ring(void)
 static void test_version(void)
 {
     QTestState *qts = qtest_init("-machine ingenic-a1 -nic none");
-    uint32_t f0, f1;
 
     /* user ID 0x76, Synopsys ID 0x31, as read from an A1N */
     g_assert_cmphex(qtest_readl(qts, VERSION), ==, 0x00207631);
 
-    f0 = qtest_readl(qts, HW_FEATURE0);
-    g_assert_cmpuint((f0 >> 23) & 3, ==, 2);        /* active PHY interface */
-    g_assert_true(f0 & (1u << 16));                 /* RX checksum */
-    g_assert_true(f0 & (1u << 14));                 /* TX checksum */
-    g_assert_true(f0 & (1u << 12));                 /* timestamping */
-    g_assert_true(f0 & (1u << 1));                  /* GMII: 10/100 too */
-
-    f1 = qtest_readl(qts, HW_FEATURE1);
-    g_assert_cmpuint((f1 >> 27) & 15, ==, 8);       /* 8 L3/L4 filters */
-    g_assert_true(f1 & (1u << 18));                 /* TSO */
-    g_assert_true(f1 & (1u << 17));                 /* split header */
-    g_assert_cmpuint((f1 >> 14) & 3, ==, 0);        /* 32-bit DMA */
-
+    /* the four words as an A1N returns them */
+    g_assert_cmphex(qtest_readl(qts, HW_FEATURE0), ==, 0xcb7d733f);
+    g_assert_cmphex(qtest_readl(qts, HW_FEATURE1), ==, 0x411e3926);
     g_assert_cmphex(qtest_readl(qts, HW_FEATURE2), ==, 0);
-    g_assert_cmphex(qtest_readl(qts, HW_FEATURE3), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, HW_FEATURE3), ==, 0x00032101);
     g_assert_cmphex(qtest_readl(qts, HW_FEATURE4), ==, 0);
     qtest_quit(qts);
 }
