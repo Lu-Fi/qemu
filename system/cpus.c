@@ -31,6 +31,7 @@
 #include "exec/cpu-common.h"
 #include "qemu/thread.h"
 #include "qemu/main-loop.h"
+#include "qemu/timer.h"
 #include "qemu/plugin.h"
 #include "system/cpus.h"
 #include "qemu/guest-random.h"
@@ -513,12 +514,23 @@ void rust_bql_mock_lock(void)
  * The BQL is taken from so many places that it is worth profiling the
  * callers directly, instead of funneling them all through a single function.
  */
+#ifdef EMSCRIPTEN
+/* Threads blocked in bql_lock_impl(), see bql_unlock() */
+static int bql_waiters;
+#endif
+
 void bql_lock_impl(const char *file, int line)
 {
     QemuMutexLockFunc bql_lock_fn = qatomic_read(&bql_mutex_lock_func);
 
     g_assert(!bql_locked());
+#ifdef EMSCRIPTEN
+    qatomic_inc(&bql_waiters);
     bql_lock_fn(&bql, file, line);
+    qatomic_dec(&bql_waiters);
+#else
+    bql_lock_fn(&bql, file, line);
+#endif
 }
 
 void bql_unlock(void)
@@ -526,6 +538,22 @@ void bql_unlock(void)
     g_assert(bql_locked());
     g_assert(!bql_unlock_blocked);
     qemu_mutex_unlock(&bql);
+#ifdef EMSCRIPTEN
+    /*
+     * The pthread mutex is not fair, and waking a waiter (Atomics.notify,
+     * then the worker coming back from its wait) takes longer than a
+     * thread that locks again at once. Stay off the mutex until the waiter
+     * has it, for at most 1 ms.
+     */
+    if (qatomic_read(&bql_waiters)) {
+        int64_t end = qemu_clock_get_ns(QEMU_CLOCK_REALTIME) + SCALE_MS;
+
+        while (qatomic_read(&bql_waiters) &&
+               qemu_clock_get_ns(QEMU_CLOCK_REALTIME) < end) {
+            cpu_relax();
+        }
+    }
+#endif
 }
 
 void qemu_cond_wait_bql(QemuCond *cond)
