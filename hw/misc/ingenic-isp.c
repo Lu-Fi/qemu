@@ -1756,6 +1756,7 @@ struct IngenicIspLayout {
     bool shd_pair_clears_last;      /* a pair into the RAM clears its last */
     hwaddr core_reset;              /* bit 0 resets all but the VICs, */
                                     /* bit 2 restarts the core at a latch */
+    hwaddr core_irq_reset;          /* bit 0 clears the core's interrupts */
     hwaddr idle_req;                /* bit 0 stops the core */
     bool par_unlocked;              /* the passes run without the BQL */
 };
@@ -2209,6 +2210,13 @@ static const IngenicIspLayout ingenic_t32pro_isp_layout = {
 
 static const IngenicIspLayout ingenic_t40_isp_layout = {
     .desc = "Ingenic T40 ISP and VICs",
+    /*
+     * tx-isp-t40's slake pulses 0x24 bit 0 (read | 1, then read & ~1) as
+     * it puts the core down; a reloaded driver requests its interrupt
+     * before it maps the registers, so a frame interrupt latched from the
+     * last run must not survive that reset
+     */
+    .core_irq_reset = 0x00024,
     .msca_poly = ISP_POLY_T40,
     .pipes = 2,
     .pipe = {
@@ -12013,6 +12021,47 @@ static void isp_core_reset(IngenicIspState *s)
     isp_update(s);
 }
 
+/*
+ * The T40's core reset through 0x24 bit 0, as far as it is modelled: the
+ * core's interrupt enables and statuses (both pipes, the frame tick, the
+ * DMA, the error status and the lists) back to 0 and the line lowered.
+ * The VICs (their own interrupts) and every other word keep their values.
+ */
+static void isp_core_irq_reset(IngenicIspState *s)
+{
+    const IngenicIspLayout *l = isp_layout(s);
+
+    trace_ingenic_isp_reset();
+    for (unsigned p = 0; p < l->pipes; p++) {
+        const IngenicIspPipe *pipe = &l->pipe[p];
+
+        R(pipe->int_en) = 0;
+        R(pipe->int_sta) = 0;
+        if (pipe->done_sta) {
+            R(pipe->done_en) = 0;
+            R(pipe->done_sta) = 0;
+        }
+    }
+    if (l->tick.sta) {
+        R(l->tick.en) = 0;
+        R(l->tick.sta) = 0;
+    }
+    if (l->err_sta) {
+        R(l->err_sta) = 0;
+    }
+    if (l->dma.sta) {
+        R(l->dma.en) = 0;
+        R(l->dma.sta) = 0;
+    }
+    for (unsigned k = 0; k < ARRAY_SIZE(l->lists); k++) {
+        if (l->lists[k].sta) {
+            R(l->lists[k].en) = 0;
+            R(l->lists[k].sta) = 0;
+        }
+    }
+    isp_update(s);
+}
+
 /* The first @n pairs of the shadow run, written now */
 static void isp_shadow_run(IngenicIspState *s, uint32_t n)
 {
@@ -12379,6 +12428,9 @@ static void isp_reg_write(IngenicIspState *s, hwaddr off, uint32_t v)
     if (l->core_reset && off == l->core_reset && (v & 1)) {
         isp_core_reset(s);
         return;
+    }
+    if (l->core_irq_reset && off == l->core_irq_reset && (v & 1)) {
+        isp_core_irq_reset(s);
     }
     if (l->core_reset && off == l->core_reset && (v & BIT(2))) {
         s->core_idle = false;
