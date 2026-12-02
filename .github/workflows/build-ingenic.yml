@@ -14,6 +14,10 @@ on:
 # Both Linux jobs run the Ingenic qtests; x86_64 also checks the device pages.
 # A further job builds qemu-system-mipsel for WebAssembly (wasm64) in the
 # tree's Emscripten container; it gates nothing.
+# The release is published without waiting for macOS: hosted macOS runners
+# can stay unavailable for hours, so the macOS bundle is attached to the
+# release by its own job once it is built ("Re-run failed jobs" on macOS
+# attaches it later without repacking the other bundles).
 # ccache is enabled and persisted across runs via actions/cache@v5.
 
 env:
@@ -207,7 +211,7 @@ jobs:
 
   macos:
     name: macOS (universal-ish)
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v6
 
@@ -473,7 +477,7 @@ jobs:
 
   release:
     name: Publish release on tag
-    needs: [linux, linux-arm64, macos, windows, distros]
+    needs: [linux, linux-arm64, windows, distros]
     if: startsWith(github.ref, 'refs/tags/ingenic-')
     runs-on: ubuntu-26.04
     permissions:
@@ -487,6 +491,8 @@ jobs:
         run: |
           cd artifacts
           for d in qemu-system-mipsel-*; do
+            # the macOS bundle is attached by release-macos
+            [ "$d" = qemu-system-mipsel-macos ] && continue
             # upload-artifact keeps no file modes: the binaries and the
             # scripts (by their #! line) get their exec bit back here
             chmod +x "$d"/qemu-system-* 2>/dev/null || true
@@ -505,3 +511,29 @@ jobs:
             *.tar.gz
           fail_on_unmatched_files: false
           generate_release_notes: true
+
+  release-macos:
+    name: Attach the macOS bundle
+    needs: [macos, release]
+    if: startsWith(github.ref, 'refs/tags/ingenic-')
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: qemu-system-mipsel-macos
+          path: qemu-system-mipsel-macos
+
+      - name: Repackage and attach
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          d=qemu-system-mipsel-macos
+          chmod +x "$d"/qemu-system-* 2>/dev/null || true
+          for f in "$d"/ingenic/*; do
+            [ -f "$f" ] && [ "$(head -c 2 "$f")" = '#!' ] && chmod +x "$f"
+          done
+          tar -czf "${d}.tar.gz" -C "$d" .
+          gh release upload "$GITHUB_REF_NAME" "${d}.tar.gz" --clobber \
+            --repo "$GITHUB_REPOSITORY"
