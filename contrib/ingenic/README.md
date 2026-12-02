@@ -118,8 +118,8 @@ no FFmpeg for the A1's decoder.
   sleeps up to 1 ms and reports none ready), so the page or script hands
   a chardev its bytes itself: the chardev's id into `qemu_wasm_chr_idbuf()`,
   the bytes into `qemu_wasm_chr_inbuf()` (both in the exported `HEAPU8`),
-  then `qemu_wasm_chr_input(len)`, which returns how many the chardev's
-  front end took (`chardev/char-wasm.c`).
+  then `qemu_wasm_chr_input(len)`, which queues them for a bottom half of
+  the main loop and returns how many it queued (`chardev/char-wasm.c`).
 - The backend does not implement these TCG operations and leaves them to
   the generic expansions: deposit, unsigned extract and extract2, add and subtract with carry, not, andc, orc, eqv,
   nand and nor, the double-word multiplies and divides and the high
