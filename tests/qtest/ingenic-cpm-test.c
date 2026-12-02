@@ -279,6 +279,18 @@ static void test_cpepcr(const void *data)
     qtest_quit(qts);
 }
 
+static void test_a1_mac0phyc(const void *data)
+{
+    QTestState *qts = qtest_init("-machine ingenic-a1");
+
+    /* the kernel's write of bit 31 reads back clear on an A1N */
+    qtest_writel(qts, CPM + 0xc8, 0x80020202);
+    g_assert_cmphex(qtest_readl(qts, CPM + 0xc8), ==, 0x00020202);
+    qtest_writel(qts, CPM + 0xc8, 0x80000002);
+    g_assert_cmphex(qtest_readl(qts, CPM + 0xc8), ==, 0x00000002);
+    qtest_quit(qts);
+}
+
 static void test_scratch_pad(const void *data)
 {
     const char *machine = data;
@@ -388,6 +400,7 @@ int main(int argc, char **argv)
                         test_scratch_pad);
     qtest_add_data_func("ingenic-cpm/scratch-pad/t41", "ingenic-t41",
                         test_scratch_pad);
+    qtest_add_data_func("ingenic-cpm/mac0phyc/a1", NULL, test_a1_mac0phyc);
     qtest_add_data_func("ingenic-cpm/scratch-pad/a1", "ingenic-a1",
                         test_scratch_pad);
     return g_test_run();

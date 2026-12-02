@@ -499,7 +499,7 @@ static const uint32_t a1_uboot[] = {
     0x3c, 0xa0000001, 0x90, 0x60000007, 0x94, 0x60000007,
     0x98, 0xe030800e, 0xb0, 0x80000800, 0xb4, 0x80000000,
     0xb8, 0x80000000, 0xbc, 0x80000000, 0xc0, 0xe000001d,
-    0xc4, 0xc0000000, 0xc8, 0x00020201, 0xcc, 0xe000001d,
+    0xc4, 0xe000003b, 0xc8, 0x00020202, 0xcc, 0xe000001d,
     0xd0, 0xc0000000, 0xd4, 0xc0000000, 0xd8, 0x00020201,
 };
 
@@ -530,7 +530,9 @@ Clock *ingenic_a1_cpu_clock(IngenicA1State *s)
          * The dividers as a 2013.07 U-Boot leaves them on an A1N: the DDR
          * (MPLL/2), the MACs and the MSC0, the VDEV and the MAC clocks'
          * parking. The bench A1N runs Ingenic's demo image, not thingino,
-         * so the 2026.10 U-Boot's were not read.
+         * so the 2026.10 U-Boot's were not read, except the MAC0 clock
+         * (0xc4) and PHY control (0xc8) an A1N shows under the kernel
+         * and at the prompt.
          */
         for (int i = 0; i < ARRAY_SIZE(a1_uboot); i += 2) {
             cpm->regs[a1_uboot[i] / 4] = a1_uboot[i + 1];
