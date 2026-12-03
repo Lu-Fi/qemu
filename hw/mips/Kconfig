@@ -150,6 +150,7 @@ config INGENIC_T31
     imply LTR308ALS
     imply WYZE_WCO2_MCU
     imply MS32006
+    imply MOTOR_IIC
     select USB_DWC2
     select INGENIC_RTC
     select INGENIC_DTRNG
@@ -270,6 +271,7 @@ config INGENIC_T40
     imply LTR308ALS
     imply WYZE_WCO2_MCU
     imply MS32006
+    imply MOTOR_IIC
     select USB_DWC2
     select INGENIC_TCU
     select INGENIC_DTRNG

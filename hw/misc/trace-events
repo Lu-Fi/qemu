@@ -621,6 +621,11 @@ ms32006_write(unsigned reg, unsigned val) "reg 0x%02x = 0x%02x"
 ms32006_move(int ch, int64_t pos, unsigned left) "channel %d: position %" PRId64 ", %u steps left"
 ms32006_stall(int ch, int64_t pos) "channel %d: stalled at %" PRId64
 
+# motor-iic.c
+motor_iic_write(unsigned reg, unsigned val) "reg 0x%02x = 0x%02x"
+motor_iic_table(char axis, bool ccw, unsigned steps) "axis %c: ccw %d, table of %u steps"
+motor_iic_move(char axis, int64_t pos, unsigned left) "axis %c: position %" PRId64 ", %u steps left"
+
 # atbm-hera-hif.c
 atbm_hera_hif_input(unsigned desc, uint32_t off, unsigned len) "descriptor %u: SRAM 0x%05x, %u bytes"
 atbm_hera_hif_output(unsigned desc, uint32_t off, unsigned words) "descriptor %u: SRAM 0x%05x, %u words"

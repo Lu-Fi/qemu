@@ -463,3 +463,7 @@ config TMI815X
 config MS32006
     bool
     depends on I2C
+
+config MOTOR_IIC
+    bool
+    depends on I2C

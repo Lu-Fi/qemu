@@ -1752,6 +1752,13 @@ stepper driver at 0x10 on the sample's bus, `/dev/i2c-1` on the T23 and
 the T32) (wired as the T23 PIKE board's: SDATA and SCLK on the SoC's I2C, a 24 MHz clock on PB27's PWM2). Its `position-a` and `position-b` follow the steps
 started through registers 0x01 to 0x09.
 
+The `motor-iic` device (also at 0x10 by default, `-device motor-iic,bus=i2c2,id=mot`)
+is the chip behind a Veepai T23N PTZ firmware's `motor_iic.ko`: its registers
+are not the MS32006's (the same addresses mean other things), two banks with a
+word port that takes a ramp and a step count, and a position counter the module
+polls; `position-x` and `position-y` follow it. Its source header lists each
+register with the function that uses it.
+
 The MS32006's registers and the TMI8152's map are taken from the drivers
 that use them (no datasheet is in the archive), as each device's
 source header says; no TMI8152C I2C sample is in the T32/T33 SDK, so there

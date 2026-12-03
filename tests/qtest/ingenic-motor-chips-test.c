@@ -7,6 +7,8 @@
  * VD pin pulsed through the GPIO registers; TMI815x: write is address
  * bit 7) or bit-bangs them on I2C, and reads the motors' positions back.
  * The register meanings are the drivers' (no datasheets were at hand).
+ * The motor-iic test shifts the writes of the Veepai T23N firmware's
+ * motor_iic.ko, as its code makes them.
  *
  * Copyright (C) 2026 Alfonso Gamboa <gtxent@gmail.com>
  *
@@ -650,6 +652,100 @@ static void test_ms32006(void)
     qtest_quit(qts);
 }
 
+/* VP_*axis_motor_manual_start: bank 9 is X, 0 is Y; speed 0 */
+static void mi_word(Bus *b, unsigned base, bool first, bool ccw, unsigned v)
+{
+    reg_write1(b, 0x10, base + 7, (first ? 8 : 0) | (ccw ? 4 : 0) | v >> 8);
+    reg_write1(b, 0x10, base + 8, v & 0xff);
+}
+
+static void mi_start(Bus *b, unsigned base, bool ccw, unsigned steps)
+{
+    unsigned s1 = 220;
+    unsigned s4 = steps > 256 ? 32 : steps >> 3;
+    unsigned s2 = steps > 256 ? steps - 256 : 0;
+
+    reg_write1(b, 0x10, base + 6, 2);
+    reg_write1(b, 0x10, base + 1, 0x7f);
+    mi_word(b, base, true, ccw, s1 & 0x3fe);
+    mi_word(b, base, false, ccw, s1 * 9 / 10);
+    mi_word(b, base, false, ccw, s1 * 8 / 10);
+    mi_word(b, base, false, ccw, s1 * 6 / 10);
+    mi_word(b, base, false, ccw, s1 * 5 / 10);
+    mi_word(b, base, false, ccw, s4);
+    mi_word(b, base, false, ccw, s2 & 0x3ff);
+    mi_word(b, base, false, ccw, (s2 >> 10) & 0xff);
+}
+
+/* VP_*axis_motor_disable */
+static void mi_stop(Bus *b, unsigned base)
+{
+    static const unsigned ramp[] = { 0x144, 0xd8, 0x90, 0x60, 0x40, 0, 0 };
+
+    reg_write1(b, 0x10, base + 6, 7);
+    reg_write1(b, 0x10, base + 1, 0);
+    for (int i = 0; i < 7; i++) {
+        mi_word(b, base, i == 0, false, ramp[i]);
+    }
+}
+
+static unsigned mi_angle(Bus *b, unsigned reg)
+{
+    unsigned hi = reg_read1(b, 0x10, reg);
+
+    return (hi << 8 | reg_read1(b, 0x10, reg + 1)) << 1;
+}
+
+static void test_motor_iic(void)
+{
+    QTestState *qts = qtest_init("-machine ingenic-t31 "
+                                 "-global ingenic-t31.soc-variant=t31x "
+                                 "-device ingenic-gpio-i2c,id=i2cm,"
+                                 "sda=57,scl=58 "
+                                 "-device motor-iic,id=mot,bus=i2cm");
+    Bus b = { qts, 57, 58 };
+
+    /* init_gc6153 */
+    reg_write1(&b, 0x10, 0x17, 0x00);
+    reg_write1(&b, 0x10, 0x17, 0x13);
+    reg_write1(&b, 0x10, 0x12, 0xc0);
+    g_assert_cmphex(reg_read1(&b, 0x10, 0x12), ==, 0xc0);
+
+    /* X clockwise 40 steps: 110 * 128 / 24 MHz = 587 us each */
+    mi_start(&b, 9, false, 40);
+    qtest_clock_step(qts, 5 * MS);
+    g_assert_cmpint(prop(qts, "mot", "position-x"), ==, 8);
+    qtest_clock_step(qts, 40 * MS);
+    g_assert_cmpint(prop(qts, "mot", "position-x"), ==, 40);
+    g_assert_cmpuint(mi_angle(&b, 0x1a), ==, 40);
+    /* the module ends a move when the position reads the same twice */
+    qtest_clock_step(qts, 10 * MS);
+    g_assert_cmpuint(mi_angle(&b, 0x1a), ==, 40);
+    g_assert_cmpint(prop(qts, "mot", "position-y"), ==, 0);
+    g_assert_cmpuint(mi_angle(&b, 0x18), ==, 0);
+
+    /* Y counter-clockwise 16 steps: the angle still rises */
+    mi_start(&b, 0, true, 16);
+    qtest_clock_step(qts, 20 * MS);
+    g_assert_cmpint(prop(qts, "mot", "position-y"), ==, -16);
+    g_assert_cmpuint(mi_angle(&b, 0x18), ==, 16);
+    g_assert_cmpint(prop(qts, "mot", "position-x"), ==, 40);
+
+    /* more than 256 steps: 32 groups of 8 and the rest */
+    mi_start(&b, 9, false, 300);
+    qtest_clock_step(qts, 200 * MS);
+    g_assert_cmpint(prop(qts, "mot", "position-x"), ==, 340);
+    g_assert_cmpuint(mi_angle(&b, 0x1a), ==, 340);
+
+    /* a stop table of no steps ends a move */
+    mi_start(&b, 9, false, 800);
+    qtest_clock_step(qts, 2 * MS);
+    mi_stop(&b, 9);
+    qtest_clock_step(qts, 500 * MS);
+    g_assert_cmpint(prop(qts, "mot", "position-x"), ==, 343);
+    qtest_quit(qts);
+}
+
 static void test_ms32006_address(void)
 {
     QTestState *qts = qtest_init("-machine ingenic-t31 "
@@ -684,5 +780,6 @@ int main(int argc, char **argv)
     qtest_add_data_func("motor-chips/tmi8153", "tmi8153", test_tmi8160);
     qtest_add_func("motor-chips/ms32006", test_ms32006);
     qtest_add_func("motor-chips/ms32006-address", test_ms32006_address);
+    qtest_add_func("motor-chips/motor-iic", test_motor_iic);
     return g_test_run();
 }
