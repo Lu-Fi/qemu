@@ -222,6 +222,7 @@ static void ms_get_stalls(Object *obj, Visitor *v, const char *name,
 
 static void ms_init(Object *obj)
 {
+    qdev_prop_set_uint8(DEVICE(obj), "address", 0x10);
     object_property_add(obj, "position-a", "int",
                         &int_type_info, ms_get_pos,
                         NULL, NULL, GINT_TO_POINTER(0));

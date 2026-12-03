@@ -650,6 +650,28 @@ static void test_ms32006(void)
     qtest_quit(qts);
 }
 
+static void test_ms32006_address(void)
+{
+    QTestState *qts = qtest_init("-machine ingenic-t31 "
+                                 "-global ingenic-t31.soc-variant=t31x "
+                                 "-device ingenic-gpio-i2c,id=i2cm,"
+                                 "sda=57,scl=58 "
+                                 "-device ms32006,id=mot,bus=i2cm "
+                                 "-device ms32006,id=mot2,bus=i2cm,"
+                                 "address=0x11");
+    Bus b = { qts, 57, 58 };
+    uint8_t v = 0x01;
+
+    /* no address property: the chip answers at 0x10, not elsewhere */
+    g_assert_true(reg_write(&b, 0x10, 0x00, &v, 1));
+    g_assert_false(reg_write(&b, 0x12, 0x00, &v, 1));
+    g_assert_cmphex(reg_read1(&b, 0x10, 0x00), ==, 0x01);
+    /* an overridden address moves it */
+    g_assert_true(reg_write(&b, 0x11, 0x00, &v, 1));
+    g_assert_cmphex(reg_read1(&b, 0x11, 0x00), ==, 0x01);
+    qtest_quit(qts);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
@@ -661,5 +683,6 @@ int main(int argc, char **argv)
     qtest_add_data_func("motor-chips/tmi8160", "tmi8160", test_tmi8160);
     qtest_add_data_func("motor-chips/tmi8153", "tmi8153", test_tmi8160);
     qtest_add_func("motor-chips/ms32006", test_ms32006);
+    qtest_add_func("motor-chips/ms32006-address", test_ms32006_address);
     return g_test_run();
 }
