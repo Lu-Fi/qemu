@@ -34,13 +34,14 @@
  * groups (32 at most); the remaining steps' low 10 bits; their bits 15:10.
  * The vendor splits a request of more than 256 steps as 32 groups plus the
  * rest, so the steps are eight times the groups plus the rest. The stop
- * (motor_disable) is seven words, the ramp falling to 0 and no count: a
- * table of no steps stops the axis. The module polls the position and ends
- * a move when it reads the same twice (jz_timer_thread_handle) and counts
- * the steps done as the angle's rise (VP_*axis_angel_phase_clear: a fall
- * counts as 0), so the position counts up in either direction, once for
- * two steps, which is what makes the module's step count come out as the
- * steps asked for (assumption: 2:1 is inferred from that, not measured).
+ * (motor_disable) is eight words, the ramp falling to 0 and three zeros: a
+ * table of no steps stops the axis, from its seventh word on. The module
+ * polls the position and ends a move when it reads the same twice
+ * (jz_timer_thread_handle) and counts the steps done as the angle's rise
+ * (VP_*axis_angel_phase_clear: a fall counts as 0), so the position counts
+ * up in either direction, once for two steps, which is what makes the
+ * module's step count come out as the steps asked for (assumption: 2:1 is
+ * inferred from that, not measured).
  *
  * Assumptions, not in the code: a step takes "the last ramp period * 128 /
  * fclk" (the ms32006's formula; the unit of the periods is not known) and
