@@ -1,5 +1,6 @@
 /*
- * AICSemi AIC8800, AIC8800D80, AIC8800DC and AIC8800DW Wi-Fi on USB
+ * AICSemi AIC8800, AIC8800D80, AIC8800D40L, AIC8800DC and AIC8800DW Wi-Fi on
+ * USB
  *
  * The D80 comes up as its boot ROM, A69C:8D80, taking messages on bulk
  * endpoint 1 and answering on the same endpoint. Once the host has
@@ -12,7 +13,8 @@
  * down an 88DD without the Bluetooth ones). The AIC8800 boots as the D80
  * does, from A69C:8800 to A69C:8801, but its driver reads no second IN
  * endpoint: its messages come on endpoint 1 with the frames. The chip
- * behind them is aic-wifi.c.
+ * behind them is aic-wifi.c. The D40L is the D80 as its USB driver takes it
+ * (A69C:8D40 to A69C:8D41, the same firmware), with the SDIO D40L's chip id.
  *
  * Copyright (C) 2026 Alfonso Gamboa <gtxent@gmail.com>
  *
@@ -91,6 +93,8 @@ enum {
 
 static const USBDescStrings aic_usb_8800_strings = AIC_USB_STRINGS("AIC8800");
 static const USBDescStrings aic_usb_d80_strings = AIC_USB_STRINGS("AIC8800D80");
+static const USBDescStrings aic_usb_d40l_strings =
+    AIC_USB_STRINGS("AIC8800D40L");
 static const USBDescStrings aic_usb_dc_strings = AIC_USB_STRINGS("AIC8800DC");
 static const USBDescStrings aic_usb_dw_strings = AIC_USB_STRINGS("AIC8800DW");
 
@@ -194,6 +198,10 @@ static const USBDesc aic_usb_d80_rom = AIC_USB_DESC(0x8d80, aic_usb_d80_strings,
                                                     wifi);
 static const USBDesc aic_usb_d80_app = AIC_USB_DESC(0x8d81, aic_usb_d80_strings,
                                                     combo);
+static const USBDesc aic_usb_d40l_rom =
+    AIC_USB_DESC(0x8d40, aic_usb_d40l_strings, wifi);
+static const USBDesc aic_usb_d40l_app =
+    AIC_USB_DESC(0x8d41, aic_usb_d40l_strings, combo);
 static const USBDesc aic_usb_dc_app = AIC_USB_DESC(0x88dc, aic_usb_dc_strings,
                                                    combo);
 static const USBDesc aic_usb_dw_app = AIC_USB_DESC(0x88dc, aic_usb_dw_strings,
@@ -234,6 +242,13 @@ static const AicUsbChip aic_usb_d80 = {
     .rom = &aic_usb_d80_rom,
     .app = &aic_usb_d80_app,
     .words = aic_d80_words,
+};
+
+static const AicUsbChip aic_usb_d40l = {
+    .desc = "AICSemi AIC8800D40L USB Wi-Fi",
+    .rom = &aic_usb_d40l_rom,
+    .app = &aic_usb_d40l_app,
+    .words = aic_d40l_words,
 };
 
 static const AicUsbChip aic_usb_dc = {
@@ -361,7 +376,9 @@ static void aic_usb_handle_data(USBDevice *dev, USBPacket *p)
     AicUsbState *s = AIC_USB(dev);
     int i = p->ep->nr - 1;
 
-    if (p->ep->nr != EP_DATA && p->ep->nr != EP_MSG) {
+    /* before SET_CONFIGURATION the endpoints have no size */
+    if ((p->ep->nr != EP_DATA && p->ep->nr != EP_MSG) ||
+        !p->ep->max_packet_size) {
         p->status = USB_RET_STALL;
         return;
     }
@@ -532,6 +549,7 @@ static const TypeInfo aic_usb_types[] = {
     },
     AIC_USB_TYPE("aic8800", aic_usb_8800),
     AIC_USB_TYPE("aic8800d80", aic_usb_d80),
+    AIC_USB_TYPE("aic8800d40l", aic_usb_d40l),
     AIC_USB_TYPE("aic8800dc", aic_usb_dc),
     AIC_USB_TYPE("aic8800dw", aic_usb_dw),
 };

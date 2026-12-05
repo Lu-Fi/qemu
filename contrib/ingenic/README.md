@@ -1299,9 +1299,9 @@ and a module's symbols, a PC names the driver function behind a write.
 
 ## Wi-Fi
 
-AICSemi's AIC8800, AIC8800D80, AIC8800DC and AIC8800DW, AltoBeam's
-ATBM60xx, Broadcom's BCM43438 and BCM43436, HiSilicon's Hi3881 and
-WS73V100, Huge-IC's TXW901U, iComm-semi's SSV6155P, SSV6158 and SSV6355,
+AICSemi's AIC8800, AIC8800D80, AIC8800D40L, AIC8800DC and AIC8800DW,
+AltoBeam's ATBM60xx, Broadcom's BCM43438 and BCM43436, HiSilicon's Hi3881
+and WS73V100, Huge-IC's TXW901U, iComm-semi's SSV6155P, SSV6158 and SSV6355,
 MediaTek's MT7601U, Realtek's RTL8189FS, RTL8189ES, RTL8192FS,
 RTL8188FU, RTL8188EUS and RTL8733BU, Seekwave's SWT6621S, and WuQi's
 WQ9001 chips are emulated as their Linux drivers see them, with a WPA2
@@ -1316,6 +1316,7 @@ OTG port, with `port=1` so no hub comes between:
 |---|---|---|
 | `aic8800` | USB | aic8800 with the AIC8800 USB model (cameras named aic8800d) |
 | `aic8800d80` | USB | aic8800 with the AIC8800D80 USB model (cameras named aic8800u) |
+| `aic8800d40l` | USB | aic8800 with the AIC8800D40L USB model: A69C:8D40 as its boot ROM, A69C:8D41 once the firmware runs, which the D80 driver takes for a D80 and a D81; the chip id is the SDIO D40L's below |
 | `aic8800d80-sdio` | SDIO | aic8800 with the AIC8800D80 SDIO model (cameras named aic8800d40) |
 | `aic8800d40l-sdio` | SDIO | the same chip answering as a plain U02 (revision byte 3), for a 2024 vendor BSP that knows no H variant: the eufy T8416's `aic8800_bsp` reads the H variant's 0xc3 as an unsupported revision and asks for `fw_patch_table.bin` instead of the `_8800d80_u02` tables (the reboot loop of its app) |
 | `aic8800dc`, `aic8800dw` | USB | aic8800 with the AIC8800DC USB model (cameras named aic8800dc; a DW is a DC without Bluetooth) |
@@ -1461,7 +1462,8 @@ access point of its own the camera answers the management frames.
 So is the AIC8800D80. It comes up as its boot ROM, A69C:8D80, which
 takes the firmware; started, the chip leaves the bus and comes back as
 A69C:8D81, with two Bluetooth interfaces nothing drives. The
-AIC8800D40, which the driver takes for one, runs on this model too.
+AIC8800D40L on USB does the same as A69C:8D40 and A69C:8D41, the ids its
+D80 driver lists beside the D80's.
 
 ```bash
 # a T31 camera with an SDIO ATBM6031

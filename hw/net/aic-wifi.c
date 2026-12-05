@@ -190,6 +190,19 @@ enum {
     AIC_STA_ASSOCIATED,
 };
 
+/*
+ * The AIC8800D40L (the eufy T8416's module directory names it), whose 2024
+ * BSP takes the revision byte as is: 3 or 7 is a U02 and loads the
+ * _8800d80_u02 tables; any other byte, the H variant's 0xc3 too, leaves
+ * the generic table names and fails to open fw_patch_table.bin. The unit's
+ * own word is not known; this is the plain U02. The USB part answers the
+ * same.
+ */
+const AicWord aic_d40l_words[] = {
+    { 0x40500000, 0x02030000 },     /* the chip id */
+    { }
+};
+
 static uint32_t aic_mem(AicCore *c, uint32_t addr)
 {
     return GPOINTER_TO_UINT(g_hash_table_lookup(c->mem,

@@ -25,6 +25,9 @@ typedef struct AicWord {
     uint32_t value;
 } AicWord;
 
+/* The AIC8800D40L's identity, as the SDIO and the USB parts both answer it */
+extern const AicWord aic_d40l_words[];
+
 struct AicCore {
     /* filled in by the front end before aic_core_realize() */
     DeviceState *dev;

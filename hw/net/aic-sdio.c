@@ -64,18 +64,6 @@ static const AicWord aic_sdio_words[] = {
     { }
 };
 
-/*
- * The AIC8800D40L (the eufy T8416's module directory names it), whose 2024
- * BSP takes the revision byte as is: 3 or 7 is a U02 and loads the
- * _8800d80_u02 tables; any other byte, the H variant's 0xc3 too, leaves
- * the generic table names and fails to open fw_patch_table.bin. The unit's
- * own word is not known; this is the plain U02.
- */
-static const AicWord aic_sdio_d40l_words[] = {
-    { REG_CHIP_ID, 0x02030000 },
-    { }
-};
-
 struct AicSdioClass {
     SDIOCardClass parent_class;
     ResettablePhases parent_phases;
@@ -375,7 +363,7 @@ static void aic_sdio_class_init(ObjectClass *oc, const void *data)
 
 static void aic_sdio_d40l_init(Object *obj)
 {
-    AIC_SDIO(obj)->core.words = aic_sdio_d40l_words;
+    AIC_SDIO(obj)->core.words = aic_d40l_words;
 }
 
 static const TypeInfo aic_sdio_d40l_info = {
