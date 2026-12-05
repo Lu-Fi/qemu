@@ -694,7 +694,8 @@ static uint8_t *rtl_efuse_put(uint8_t *p, uint16_t offset,
  * A map whose packets do not fit the physical efuse is refused, not cut.
  */
 static bool rtl_efuse_pack(uint8_t *phys, size_t phys_size,
-                           const uint8_t *map, size_t map_len, Error **errp)
+                           const uint8_t *map, size_t map_len,
+                           const char *src, Error **errp)
 {
     uint8_t *p = phys;
     uint8_t *end = phys + phys_size;
@@ -713,9 +714,9 @@ static bool rtl_efuse_pack(uint8_t *phys, size_t phys_size,
             continue;
         }
         n = (sec < 16 ? 1 : 2) + 2 * ctpop8(words);
-        if (p + n > end) {
-            error_setg(errp, "efuse map: section %u does not fit the "
-                       "%zu bytes of physical efuse", sec, phys_size);
+        if (end - p < n) {
+            error_setg(errp, "%s: section %u does not fit the "
+                       "%zu bytes of physical efuse", src, sec, phys_size);
             return false;
         }
         if (sec < 16) {
@@ -778,7 +779,7 @@ static bool rtl_efuse_program(RtlCore *c, Error **errp)
     if (c->efuse_file) {
         return rtl_efuse_load(c->efuse_file, map, errp) &&
                rtl_efuse_pack(c->efuse, sizeof(c->efuse), map, sizeof(map),
-                              errp);
+                              "efuse-file", errp);
     }
     switch (c->family) {
     case RTL_FAMILY_8192F:
@@ -800,7 +801,7 @@ static bool rtl_efuse_program(RtlCore *c, Error **errp)
         memcpy(map + EEPROM_USB_IDS_8188F, usb_8188f, sizeof(usb_8188f));
         memcpy(map + EEPROM_MAC_ADDR_8188F, c->conf.macaddr.a, 6);
         return rtl_efuse_pack(c->efuse, sizeof(c->efuse), map, sizeof(map),
-                              errp);
+                              "built-in efuse map", errp);
     default:
         break;
     }

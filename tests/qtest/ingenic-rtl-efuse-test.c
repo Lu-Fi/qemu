@@ -185,12 +185,71 @@ static void test_file(void)
     unlink(path);
 }
 
+/*
+ * A map the device cannot take must stop the machine from starting. The
+ * file is made by the parent and handed to the subprocess in the environment.
+ */
+static void efuse_refused(const void *data, gsize len, bool missing)
+{
+    g_autofree char *cmd = NULL;
+    g_autofree char *path = NULL;
+
+    if (g_test_subprocess()) {
+        cmd = g_strdup_printf("-machine ingenic-t41 -device "
+                              "rtl8189fs,bus=msc0,efuse-file=%s",
+                              g_getenv("RTL_EFUSE_TEST_FILE"));
+        qtest_init(cmd);
+        return;
+    }
+    close(g_file_open_tmp("rtl-efuse-XXXXXX", &path, NULL));
+    if (missing) {
+        unlink(path);
+    } else {
+        g_assert_true(g_file_set_contents(path, data, len, NULL));
+    }
+    g_setenv("RTL_EFUSE_TEST_FILE", path, true);
+    g_test_trap_subprocess(NULL, 0, 0);
+    g_test_trap_assert_failed();
+    g_test_trap_assert_stderr("*efuse-file*");
+    unlink(path);
+}
+
+static void test_refuse_empty(void)
+{
+    efuse_refused("", 0, false);
+}
+
+static void test_refuse_long(void)
+{
+    uint8_t big[EFUSE_LOGICAL + 1] = { 0 };
+
+    efuse_refused(big, sizeof(big), false);
+}
+
+static void test_refuse_missing(void)
+{
+    efuse_refused(NULL, 0, true);
+}
+
+/* every section programmed: the packets outgrow the physical efuse */
+static void test_refuse_overflow(void)
+{
+    uint8_t full[EFUSE_LOGICAL];
+
+    memset(full, 0xaa, sizeof(full));
+    efuse_refused(full, sizeof(full), false);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
     if (qtest_has_machine("ingenic-t41") && qtest_has_device("rtl8189fs")) {
         qtest_add_func("rtl-efuse/builtin", test_builtin);
         qtest_add_func("rtl-efuse/file", test_file);
+        qtest_add_func("rtl-efuse/refuse-empty", test_refuse_empty);
+        qtest_add_func("rtl-efuse/refuse-long", test_refuse_long);
+        qtest_add_func("rtl-efuse/refuse-missing", test_refuse_missing);
+        qtest_add_func("rtl-efuse/refuse-overflow", test_refuse_overflow);
     }
     return g_test_run();
 }

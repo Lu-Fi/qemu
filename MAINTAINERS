@@ -1605,6 +1605,7 @@ F: hw/net/wq9001.c
 F: hw/net/ws73.c
 F: include/hw/net/atbm-*.h
 F: include/hw/net/wifi-*.h
+F: tests/qtest/ingenic-rtl-efuse-test.c
 
 AltoBeam ATBM6441/6041 and ATBM6461 chips
 M: Alfonso Gamboa <gtxent@gmail.com>
