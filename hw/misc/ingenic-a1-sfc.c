@@ -232,9 +232,29 @@ static void ingenic_a1_sfc_fill_fifo(IngenicA1SfcState *s)
     s->fifo_len = chunk;
 }
 
-/* A register read: the flash answers one byte */
+static bool nor_dma_mode(IngenicA1SfcState *s);
+
+/*
+ * A register read: the flash answers one byte. In DMA mode (GLB.OP_MODE
+ * without descriptors) the controller moves the answer to MEM_ADDR and
+ * ends the transfer like any other data phase: Linux 7.x's T41 SFC
+ * driver reads the ID and status registers that way.
+ */
 static void ingenic_a1_sfc_reply(IngenicA1SfcState *s, uint32_t v)
 {
+    if (nor_dma_mode(s) && s->tran_len) {
+        g_autofree uint8_t *buf = g_malloc(s->tran_len);
+
+        for (uint32_t i = 0; i < s->tran_len; i++) {
+            buf[i] = v >> (8 * (i % 4));
+        }
+        sfc_dma(s, s->mem_addr & 0x1FFFFFFF, buf, s->tran_len, true);
+        s->fifo_len = 0;
+        s->fifo_pos = 0;
+        s->words_total = 0;
+        s->sr = SR_END;
+        return;
+    }
     s->fifo[0] = v;
     s->fifo_len = 1;
     s->fifo_pos = 0;
