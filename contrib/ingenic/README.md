@@ -338,7 +338,9 @@ SPL sets the PLLs), which boots as the chip does: from the source its
 boot-select pads pick, then through its secure boot when the eFuse turns
 it on. The pads are PC's (PE's on the T20), set with `-global
 ingenic-gpio.in-pc=<mask>` (see [Test inputs](#test-inputs)): `0xfffffffd`
-(PC1 low) boots a T31 from SPI NOR, `0xfffffbfd` a T32 from its SD card.
+(PC1 low) boots from SPI NOR, falling back to the SD card when the flash
+holds nothing to boot, and `0xfffffffc` (PC1 and PC0 low) boots straight
+from the SD card.
 `ingenic-gpio.pinval=<mask>` sets every port's pads at once: with
 `0xfffffffd` PA1, PB1 and the rest read low too, whatever the board wires
 to them.
