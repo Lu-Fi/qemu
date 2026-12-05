@@ -1584,6 +1584,8 @@ F: target/riscv/xingenicaie.decode
 F: target/riscv/tcg/xingenicaie*
 F: target/riscv/tcg/insn_trans/trans_xingenicaie.c.inc
 F: hw/sensor/opt3001.c
+F: hw/misc/ms32006.c
+F: hw/misc/motor-iic.c
 F: contrib/ingenic/
 F: tests/qtest/ingenic-*.c
 F: chardev/char-wasm.c
