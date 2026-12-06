@@ -9851,6 +9851,7 @@ static const char *isp_frame_held(IngenicIspState *s, IngenicIspVic *v,
     const IngenicIspLayout *l = isp_layout(s);
     const IngenicIspVicInt *vi = l->vic_int;
     int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    bool late;
 
     if (!v->n && !isp_turns(s)) {
         bool busy = s->ivdc_coding || s->ivdc_waiting;
@@ -9887,17 +9888,22 @@ static const char *isp_frame_held(IngenicIspState *s, IngenicIspVic *v,
     if (!v->served) {
         v->served = now;
     }
-    if (s->chans_set != MAKE_64BIT_MASK(0, INGENIC_ISP_CHANS) &&
-        now < v->served + SWITCH_HOLD * period) {
-        return "the next channels not set up";
+    late = now >= v->served + SWITCH_HOLD * period;
+    if (s->chans_set != MAKE_64BIT_MASK(0, INGENIC_ISP_CHANS)) {
+        if (!late) {
+            return "the next channels not set up";
+        }
+        trace_ingenic_isp_switch_late("channels not set up", s->chans_set);
     }
     for (unsigned n = 0; n < INGENIC_ISP_CHANS; n++) {
         IngenicIspChan *ch = &s->chan[0][n];
 
         if ((R(l->pipe[0].ch_en) & BIT(n)) &&
-            (!ch->y_n || !ch->uv_n || ch->done_n) &&
-            now < v->served + SWITCH_HOLD * period) {
-            return "the next buffers unqueued";
+            (!ch->y_n || !ch->uv_n || ch->done_n)) {
+            if (!late) {
+                return "the next buffers unqueued";
+            }
+            trace_ingenic_isp_switch_late("buffers unqueued", BIT(n));
         }
     }
     v->served = 0;
