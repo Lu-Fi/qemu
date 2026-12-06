@@ -303,6 +303,29 @@ static void test_a1_msc_cdr(const void *data)
     qtest_quit(qts);
 }
 
+/* What the board's direct boot leaves, as an A1N reads it at U-Boot */
+static void test_a1_direct(const void *data)
+{
+    static const Reg regs[] = {
+        { 0x30, 0xf4b00500 }, { 0x34, 0x000015e0 }, { 0x38, 0x0000feff },
+        { 0x3c, 0x60000001 }, { 0x98, 0xc0308007 }, { 0x9c, 0xc0108007 },
+        { 0x4c, 0x00000006 }, { 0x5c, 0xfa800390 }, { 0xa4, 1 }, { 0xac, 1 },
+        { 0x104, 1 }, { 0x10c, 1 }, { 0xc4, 0xe000003b },
+        { 0xc8, 0x00020202 },
+    };
+    g_autofree char *kernel = NULL;
+    int fd = g_file_open_tmp("a1-cpm-XXXXXX", &kernel, NULL);
+    QTestState *qts;
+
+    g_assert_cmpint(fd, >=, 0);
+    g_assert_cmpint(write(fd, "\0\0\0\0\0\0\0\0", 8), ==, 8);
+    close(fd);
+    qts = qtest_initf("-machine ingenic-a1 -kernel %s", kernel);
+    check(qts, "a1n", regs, ARRAY_SIZE(regs));
+    qtest_quit(qts);
+    unlink(kernel);
+}
+
 static void test_scratch_pad(const void *data)
 {
     const char *machine = data;
@@ -414,6 +437,7 @@ int main(int argc, char **argv)
                         test_scratch_pad);
     qtest_add_data_func("ingenic-cpm/mac0phyc/a1", NULL, test_a1_mac0phyc);
     qtest_add_data_func("ingenic-cpm/msc-cdr/a1", NULL, test_a1_msc_cdr);
+    qtest_add_data_func("ingenic-cpm/direct-boot/a1", NULL, test_a1_direct);
     qtest_add_data_func("ingenic-cpm/scratch-pad/a1", "ingenic-a1",
                         test_scratch_pad);
     return g_test_run();

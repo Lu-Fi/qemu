@@ -205,11 +205,11 @@ static const Case2 cases2[] = {
       1104, 1400, 233, 700 },
     { "ingenic-t41", "ingenic-t40", "t41zl", true, 0x2c, 0x9a0b5520,
       { 0x14, 0x063008bd, 0x54, 0x60000017 }, 1104, 1200, 200, 600 },
-    /* a 2013.07 U-Boot's, on an A1N */
+    /* mainline U-Boot's, as an A1N reads it at the prompt */
     { "ingenic-a1", "ingenic-a1", "a1n", false, 0x3c, 0x9a7f7520,
-      { 0x3c, 0xa0000001, 0x10, 0x05c0510d, 0x14, 0x0860510d,
+      { 0x3c, 0x60000001, 0x10, 0x05c0510d, 0x14, 0x0860510d,
         0x18, 0x07d0510d, 0x1c, 0x0640510d, 0x90, 0x60000007,
-        0x98, 0xe030800e },
+        0x98, 0xc0308007 },
       1104, 1608, 268, 804 },
     { "ingenic-a1", "ingenic-a1", "a1x", false, 0x3c, 0x9a7f7520,
       { 0x14, 0x0860510d }, 1104, 1608, 268, 804 },

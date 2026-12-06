@@ -334,7 +334,7 @@ static const UartCase uart_cases[] = {
     { "ingenic-t32", 0x10000020, 0xf1b9ef60 },
     { "ingenic-t40", 0x10000020, 0x1fdf7f80 },
     { "ingenic-t41", 0x10000020, 0x1f9f7fc4 },
-    { "ingenic-a1", 0x10000030, 0xe0b00500 },
+    { "ingenic-a1", 0x10000030, 0xf4b00500 },
 };
 
 static void test_uart(const void *data)
