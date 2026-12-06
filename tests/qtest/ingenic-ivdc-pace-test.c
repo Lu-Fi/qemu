@@ -204,14 +204,13 @@ static bool took(QTestState *qts)
     return true;
 }
 
-static void test_switch(void)
-{
-    QTestState *qts = qtest_init("-machine ingenic-t23 "
-                                 "-global ingenic-t31.mipi-switch=7 "
-                                 "-device image-sensor,model=jxq03,bus=i2c0,"
-                                 "fps=25 -device image-sensor,model=jxq03,"
-                                 "bus=i2c0,address=0x32,input=1,fps=25");
+/* The dual-sensor driver has VIC 0 flip the switch itself, from the frame on */
+#define ISP_VIC_SWITCH  (ISP_VIC + 0x200)
+#define BUF_Y           0x00400000
+#define BARS            64
 
+static void switch_hold(QTestState *qts)
+{
     qtest_writel(qts, CPM_CLKGR0, 0);
     qtest_writel(qts, CPM_CLKGR1, 0);
     qtest_writel(qts, ISP_CH_EN, 1);
@@ -238,6 +237,73 @@ static void test_switch(void)
     }
     qtest_clock_step(qts, 2 * MS);
     g_assert_true(took(qts));
+}
+
+static void test_switch(void)
+{
+    QTestState *qts = qtest_init("-machine ingenic-t23 "
+                                 "-global ingenic-t31.mipi-switch=7 "
+                                 "-device image-sensor,model=jxq03,bus=i2c0,"
+                                 "fps=25 -device image-sensor,model=jxq03,"
+                                 "bus=i2c0,address=0x32,input=1,fps=25");
+
+    switch_hold(qts);
+    qtest_quit(qts);
+}
+
+/*
+ * Two sensors on a T23 need no switch GPIO given: its one VIC can only see
+ * the second through one, and the dual-sensor driver has the VIC flip it.
+ * Without that the VIC took the first sensor's frames only, the driver's
+ * per-sensor buffer lists got crossed and every stream froze after a few
+ * frames ("vb is null")
+ */
+static void test_switch_auto(void)
+{
+    QTestState *qts = qtest_init("-machine ingenic-t23 "
+                                 "-device image-sensor,model=jxq03,bus=i2c0,"
+                                 "fps=25 -device image-sensor,model=jxq03,"
+                                 "bus=i2c0,address=0x32,input=1,fps=25");
+
+    qtest_writel(qts, ISP_VIC_SWITCH, 0x80010001);
+    switch_hold(qts);
+    qtest_quit(qts);
+}
+
+/* A frame's first row of luma */
+static void row(QTestState *qts, uint8_t *y)
+{
+    qtest_memread(qts, BUF_Y, y, BARS);
+}
+
+/* Frames alternate sensors: input 1's picture is input 0's mirrored */
+static void test_switch_turns(void)
+{
+    QTestState *qts = qtest_init("-machine ingenic-t23 "
+                                 "-device image-sensor,model=jxq03,bus=i2c0,"
+                                 "fps=25 -device image-sensor,model=jxq03,"
+                                 "bus=i2c0,address=0x32,input=1,fps=25");
+    uint8_t f[4][BARS];
+
+    qtest_writel(qts, CPM_CLKGR0, 0);
+    qtest_writel(qts, CPM_CLKGR1, 0);
+    qtest_writel(qts, ISP_CH_EN, 1);
+    qtest_writel(qts, ISP_VIC_SWITCH, 0x80010001);
+    serve(qts, true);
+    qtest_writel(qts, ISP_VIC, 1);
+    for (int i = 0; i < 4; i++) {
+        qtest_clock_step(qts, FRAME_NS + 2 * MS);
+        g_assert_true(took(qts));
+        row(qts, f[i]);
+        serve(qts, true);
+    }
+    /* a bar's edge samples, which the picture's dither leaves alone */
+    for (int x = 7; x < BARS; x += 8) {
+        g_assert_cmpint(f[0][x], ==, f[2][x]);
+        g_assert_cmpint(f[1][x], ==, f[3][x]);
+        g_assert_cmpint(f[0][x], ==, f[1][BARS - 1 - x]);
+    }
+    g_assert_cmpint(f[0][7], !=, f[1][7]);
     qtest_quit(qts);
 }
 
@@ -333,6 +399,8 @@ int main(int argc, char **argv)
     qtest_add_func("ingenic-ivdc-pace/t23/line-event", test_line_event);
     qtest_add_func("/ingenic-ivdc-pace/t23/hold", test_hold);
     qtest_add_func("/ingenic-ivdc-pace/t23/switch", test_switch);
+    qtest_add_func("/ingenic-ivdc-pace/t23/switch-auto", test_switch_auto);
+    qtest_add_func("/ingenic-ivdc-pace/t23/switch-turns", test_switch_turns);
     qtest_add_func("/ingenic-ivdc-pace/t32/serve", test_t32_serve);
     qtest_add_func("/ingenic-ivdc-pace/t32/scaled", test_t32_scaled);
     return g_test_run();

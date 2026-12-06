@@ -9693,12 +9693,25 @@ static bool isp_csi_held(IngenicIspState *s, unsigned vic)
            VIC(vic, l->vic_mode) == VIC_MODE_MIPI;
 }
 
+/*
+ * Whether VIC 0 sits behind a MIPI switch: the board says so, or a T23
+ * has a sensor on input 1, which its one VIC can only see through one.
+ * The sensors come after the ISP, so this is asked as the guest runs.
+ */
+static bool isp_switched(IngenicIspState *s)
+{
+    const IngenicIspLayout *l = isp_layout(s);
+
+    return s->switched ||
+           (l->vic_switch && !l->vic_switch_on && image_sensor_find(1));
+}
+
 /* VIC 0 drives the board's MIPI switch, rather than the switch's GPIOs */
 static bool isp_vic_switching(IngenicIspState *s)
 {
     const IngenicIspLayout *l = isp_layout(s);
 
-    return s->switched && l->vic_switch && (VIC(0, l->vic_switch) & 1);
+    return isp_switched(s) && l->vic_switch && (VIC(0, l->vic_switch) & 1);
 }
 
 /* A T32 VIC's switch: on, it takes inputs n and n + 2 in turn */
@@ -9771,7 +9784,7 @@ static ImageSensorState *isp_vic_sensor(IngenicIspState *s, unsigned n)
     if (l->vic_turns) {
         return image_sensor_find(n + s->vic[n].sub * l->vics);
     }
-    if (s->switched && !n) {
+    if (isp_switched(s) && !n) {
         return image_sensor_find(isp_vic_switching(s) ? s->vic_switch
                                                        : s->mipi_switch);
     }
@@ -9863,7 +9876,7 @@ static const char *isp_frame_held(IngenicIspState *s, IngenicIspVic *v,
             s->ivdc_unserved = 0;
         }
     }
-    if (!s->switched || v->n) {
+    if (!isp_switched(s) || v->n) {
         return NULL;
     }
     if ((VIC(0, vi->sta) & ~VIC(0, vi->msk) & VIC_INT_FRAME_DONE) ||
@@ -10739,7 +10752,7 @@ static void isp_core_frame(IngenicIspState *s, ImageSensorState *sensor,
         }
         isp_msca_sync(s, p);
         if (l->chans_at_start && s->msca_latched[p] && !waited &&
-            !(s->switched && !vn)) {
+            !(isp_switched(s) && !vn)) {
             chans = s->msca_chans[p];
         }
     }
@@ -11084,7 +11097,7 @@ static void isp_frame_run(IngenicIspVic *v)
     isp_core_frame(s, sensor, v->frame, v->n, p, waited);
     isp_raise(s, l->vic + v->n * l->vic_stride + l->vic_int->sta,
               l->vic_frame_start | VIC_INT_FRAME_DONE);
-    if (s->switched && !v->n) {
+    if (isp_switched(s) && !v->n) {
         s->chans_set = 0;
     }
     if (!v->n && isp_vic_switching(s)) {
@@ -11211,7 +11224,7 @@ static void isp_vic_start(IngenicIspState *s, int vic)
         s->core_turn = 0;
         s->ipc_ready = 0;
     }
-    if (s->switched && !vic) {
+    if (isp_switched(s) && !vic) {
         s->vic_switch = 0;          /* the driver's first frame is input 0's */
     }
     /*
@@ -11231,7 +11244,7 @@ static void isp_vic_start(IngenicIspState *s, int vic)
      * starts just after another from taking the core alone, as the
      * sensors' first frames would not
      */
-    if ((s->switched && !vic) || isp_layout(s)->latch_now ||
+    if ((isp_switched(s) && !vic) || isp_layout(s)->latch_now ||
         (isp_layout(s)->vic_turns && isp_sensors(s) > 1)) {
         ImageSensorState *sensor = isp_vic_sensor(s, vic);
 
@@ -12250,7 +12263,7 @@ static void isp_reg_write(IngenicIspState *s, hwaddr off, uint32_t v)
             }
             return;
         }
-        if (cr == r->clr_y && s->switched && !p) {
+        if (cr == r->clr_y && isp_switched(s) && !p) {
             s->chans_set |= BIT(n);
         }
         if (cr == r->clr_y || cr == r->clr_uv || cr == r->clr_done_y ||
@@ -13348,7 +13361,7 @@ static const VMStateDescription vmstate_ingenic_isp_raw32_sub = {
 
 static bool isp_switch_needed(void *opaque)
 {
-    return INGENIC_ISP(opaque)->switched;
+    return isp_switched(INGENIC_ISP(opaque));
 }
 
 static const VMStateDescription vmstate_ingenic_isp_switch_sub = {

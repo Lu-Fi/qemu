@@ -503,9 +503,12 @@ the sensors taking turns frame by frame. Its dual-sensor tx-isp has the
 VIC flip the switch itself, on the pin its `mipi_switch_gpio` parameter
 names (GPIO 7 by default); given the switch's GPIOs instead (libimp's
 `IMP_ISP_MultiCamera_SetSwitchgpio`, raptor's `[mipi_switch]`, which a
-third sensor needs), it flips those after every frame. Give the SoC the
-switch's GPIO with `-global ingenic-t31.mipi-switch=N` (`mipi-switch2`
-for a third sensor) and each sensor, as its input, the switch position
+third sensor needs), it flips those after every frame. A T23 with a
+sensor on input 1 is behind a switch as it is, and the VIC-flipped one
+needs nothing more than each sensor's `input` (an okam QC5's two
+os02n10 on I2C0 and I2C1); give the SoC the switch's GPIO with
+`-global ingenic-t31.mipi-switch=N` (`mipi-switch2` for a third sensor)
+for the driver that flips GPIOs, each sensor's input the switch position
 that selects it; each streams at half the rate given (a third with
 three). A jooan W8U, its main sensor at 0 on GPIO 7:
 
