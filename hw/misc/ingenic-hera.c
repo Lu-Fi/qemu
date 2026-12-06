@@ -38,11 +38,12 @@
  * core reads. The T33's libimp gives the reconstruction address of an
  * intra picture itself; for the others it lists what it read from 0x10168
  * and 0x1016c after the picture before, where that one's reconstruction
- * ended, and a picture later lists the same as the reference. A T32's
- * libimp lists every address itself, and a T32LQ reads 0 at both after
- * each picture: only the T33 family's read back ("t33"). A list with
- * no address leaves the picture to the model, which then keeps each ring's
- * last picture itself, by its base (0x10030, 0x28020).
+ * ended, and a picture later lists the same as the reference. A T32LQ's
+ * libimp lists every address itself, reads 0 at both after each picture
+ * and has no bit 30 in 0x10004: they move only for a list with it set
+ * (ODMA_POS_EN). A list with no address leaves the picture to the model,
+ * which then keeps each ring's last picture itself, by its base (0x10030,
+ * 0x28020).
  * A source address with bit 31 set comes over IVDC, straight from the ISP,
  * which draws it (the "isp" link).
  *
@@ -120,10 +121,24 @@
 
 #define ODMA_CTRL           0x10004
 #define  BUF_SHARE          BIT(31)
+/*
+ * Measured on a T33L by Lu-Fi (libimp 2.0.2.1 and OpenIMP, H.264 and H.265,
+ * 1080p, 30 pictures a run): after each picture 0x10168 and 0x1016c hold
+ * the running write position in the compressed area, wrapping, and every
+ * P list's 0x10008 and 0x1000c equal them (28 of 28). Lists edited in
+ * memory: with this bit clear (the rest unchanged, or also without the
+ * 0x10170 block and 0x10020..0x1002c) the I picture completes, both read 0
+ * after it and the next P picture never completes. With it set and the
+ * 0x10170 block not written they move as usual, so the gate is this bit,
+ * not that block and not the SoC. Not measured: a part whose list has it
+ * clear and whose P pictures complete (a T32LQ's) moving them; the model
+ * keeps them 0 there. The model does not hang a P picture.
+ */
+#define  ODMA_POS_EN        BIT(30)
 #define ODMA_RECON_Y        0x10008
 #define ODMA_RECON_C        0x1000c
 #define ODMA_RING           0x10030     /* Y base, C base, Y end, C end */
-#define ODMA_POS_Y          0x10168     /* read only; T33: where the last */
+#define ODMA_POS_Y          0x10168     /* read only: where the last */
 #define ODMA_POS_C          0x1016c     /* reconstruction ended */
 #define EFE_CTRL            0x20000
 #define  EFE_NV21           BIT(0)      /* H.265 */
@@ -728,7 +743,7 @@ static void hera_done(void *opaque, int ret)
     } else {
         hera_plane_io(&j->recon_y, j->y, j->w, j->h, true);
         hera_plane_io(&j->recon_c, j->uv, j->w, j->h / 2, true);
-        if (s->t33) {
+        if (R(ODMA_CTRL) & ODMA_POS_EN) {
             uint32_t n = 0;
 
             /*
@@ -1265,7 +1280,6 @@ static const Property ingenic_hera_props[] = {
     DEFINE_PROP_UINT32("h264-threads", IngenicHeraState, h264_threads, 1),
     DEFINE_PROP_UINT32("bsfull-overshoot", IngenicHeraState,
                        bsfull_overshoot, 33),
-    DEFINE_PROP_BOOL("t33", IngenicHeraState, t33, false),
     DEFINE_PROP_LINK("isp", IngenicHeraState, isp, TYPE_INGENIC_ISP,
                      IngenicIspState *),
 };

@@ -44,6 +44,7 @@
 #define JRFD_REF_C      0x28018
 #define JRFD_RING       0x28020
 #define BUF_SHARE       (1u << 31)
+#define POS_EN          (1u << 30)
 
 #define Y_SIZE          (WIDTH * ROWS)
 #define C_SIZE          (WIDTH * ROWS / 2)
@@ -118,7 +119,7 @@ static uint32_t pictures(bool listed, bool ring, uint8_t *out)
     const uint32_t share = ring ? BUF_SHARE : 0;
     const uint32_t y_len = ring ? Y_RING : 0, c_len = ring ? C_RING : 0;
     const Pair rings[] = {
-        { ODMA_CTRL, share }, { JRFD_CTRL, share },
+        { ODMA_CTRL, share | POS_EN }, { JRFD_CTRL, share },
         { ODMA_RING, REC_Y }, { ODMA_RING + 4, REC_C },
         { ODMA_RING + 8, REC_Y + y_len }, { ODMA_RING + 12, REC_C + c_len },
         { JRFD_RING, REC_Y }, { JRFD_RING + 4, REC_C },
@@ -189,25 +190,47 @@ static void test_odma_pos(gconstpointer data)
     g_assert_cmpmem(listed, listed_len, kept, kept_len);
 }
 
-/* A T32's stay 0, wherever its lists have the reconstruction written */
-static void test_odma_t32(void)
+/*
+ * A P picture's position moves with bit 30 of the list's 0x10004 set and
+ * stays 0 with it clear, on a T33 and on a T32
+ */
+static void test_odma_gate(gconstpointer data)
 {
-    QTestState *qts = qtest_init("-machine ingenic-t32");
-    const Pair more[] = {
-        { ODMA_RECON_Y, REC_Y }, { ODMA_RECON_C, REC_C },
-    };
+    const char *machine = data;
     g_autofree uint8_t *out = g_malloc(0x20000);
 
-    job(qts, true, 0, more, ARRAY_SIZE(more), out);
-    g_assert_cmphex(qtest_readl(qts, HERA + ODMA_POS_Y), ==, 0);
-    g_assert_cmphex(qtest_readl(qts, HERA + ODMA_POS_C), ==, 0);
-    qtest_quit(qts);
+    for (int en = 0; en < 2; en++) {
+        QTestState *qts = qtest_init(machine);
+        const Pair more[] = {
+            { ODMA_CTRL, en ? POS_EN : 0 },
+            { ODMA_RECON_Y, REC_Y }, { ODMA_RECON_C, REC_C },
+        };
+        const Pair pmore[] = {
+            { ODMA_CTRL, en ? POS_EN : 0 },
+            { ODMA_RECON_Y, REC_Y + Y_SIZE },
+            { ODMA_RECON_C, REC_C + C_SIZE },
+            { JRFD_REF_Y, REC_Y }, { JRFD_REF_C, REC_C },
+        };
+
+        job(qts, true, 0, more, ARRAY_SIZE(more), out);
+        g_assert_cmphex(qtest_readl(qts, HERA + ODMA_POS_Y), ==,
+                        en ? REC_Y + Y_SIZE : 0);
+        job(qts, false, 9, pmore, ARRAY_SIZE(pmore), out);
+        g_assert_cmphex(qtest_readl(qts, HERA + ODMA_POS_Y), ==,
+                        en ? REC_Y + 2 * Y_SIZE : 0);
+        g_assert_cmphex(qtest_readl(qts, HERA + ODMA_POS_C), ==,
+                        en ? REC_C + 2 * C_SIZE : 0);
+        qtest_quit(qts);
+    }
 }
 
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
-    qtest_add_func("ingenic/hera-odma/t32", test_odma_t32);
+    qtest_add_data_func("ingenic/hera-odma/gate-t33",
+                        "-machine ingenic-t33", test_odma_gate);
+    qtest_add_data_func("ingenic/hera-odma/gate-t32",
+                        "-machine ingenic-t32", test_odma_gate);
     qtest_add_data_func("ingenic/hera-odma/plain", GINT_TO_POINTER(0),
                         test_odma_pos);
     qtest_add_data_func("ingenic/hera-odma/ring", GINT_TO_POINTER(1),
