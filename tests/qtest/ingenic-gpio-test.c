@@ -14,7 +14,10 @@
  * up and a down enable bit a pin from the T23 and T31 on, as a T21N's, a
  * T23N's and a T31X's pads follow them. A pad named in float-pX reads 0
  * while its pull-down is on; any other pad reads what outside holds on it,
- * whatever its pulls.
+ * whatever its pulls. Measured on silicon: a T21N's port C keeps only its
+ * pins' bits of the pulls and its PC17 field 2 and 3 pull down; a floating
+ * T23DL or T31X pad reads 0 with no pull and keeps its level with both
+ * enables on; a T20X's PC9 follows its PXPEN bit.
  *
  * Copyright (C) 2026 Alfonso Gamboa <gtxent@gmail.com>
  *
@@ -166,7 +169,7 @@ static void test_pull_split(void)
 
     /* no pull, up, down again: bit 27 of each register, no other pad's */
     qtest_writel(qts, pb + 0x128, b27);
-    g_assert_cmpuint(pin(qts, 1, 27), ==, 1);
+    g_assert_cmpuint(pin(qts, 1, 27), ==, 0);
     g_assert_cmpuint(pin(qts, 1, 18), ==, 0);
     qtest_writel(qts, pb + 0x114, b27);
     g_assert_cmphex(qtest_readl(qts, pb + 0x110), ==, 0x67094800 | b27);
@@ -177,16 +180,17 @@ static void test_pull_split(void)
     /* the T21's field for PB27 is PB22's and PB23's pull-down here */
     qtest_writel(qts, pb + 0x128, b27);
     qtest_writel(qts, pb + 0x124, 2u << 22);
-    g_assert_cmpuint(pin(qts, 1, 27), ==, 1);
+    g_assert_cmpuint(pin(qts, 1, 27), ==, 0);
     qtest_writel(qts, pb + 0x128, 2u << 22);
 
-    /* a falling edge interrupt on PB27 latches as its pull takes it low */
+    /* a falling edge interrupt on PB27 latches as its pull-up goes */
+    qtest_writel(qts, pb + 0x114, b27);
     qtest_writel(qts, pb + 0x58, b27);
     qtest_writel(qts, pb + 0x34, b27);
     qtest_writel(qts, pb + 0x48, b27);
     qtest_writel(qts, pb + 0x14, b27);
     g_assert_cmphex(qtest_readl(qts, pb + 0x50) & b27, ==, 0);
-    qtest_writel(qts, pb + 0x124, b27);
+    qtest_writel(qts, pb + 0x118, b27);
     g_assert_cmphex(qtest_readl(qts, pb + 0x50) & b27, ==, b27);
     qtest_writel(qts, pb + 0x18, b27);
     qtest_writel(qts, pb + 0x58, b27);
@@ -214,6 +218,12 @@ static void test_pull_split(void)
     qtest_writel(qts, pb + 0x124, UINT32_MAX);
     g_assert_cmphex(qtest_readl(qts, pb), ==, UINT32_MAX);
     qtest_quit(qts);
+}
+
+/* The T20's ports are 0x100 apart */
+static unsigned pc9(QTestState *qts)
+{
+    return qtest_readl(qts, GPIO + 0x200) >> 9 & 1;
 }
 
 /* Fields: pins 0-15 in 0x110, 16-31 in 0x120, 1 up and 2 down */
@@ -252,12 +262,96 @@ static void test_pull_field(void)
     g_assert_cmpuint(pin(qts, 2, 17), ==, 0);
     qtest_quit(qts);
 
-    /* the T20 has no pull-down to turn on: its pads read as before */
+    /* T21N, measured: port C's pull registers keep their pins' bits */
+    qts = qtest_init("-machine ingenic-t21 "
+                     "-global ingenic-t31.soc-variant=t21n "
+                     "-global ingenic-gpio.float-pc=0x00020000");
+    qtest_writel(qts, pc + 0x110, UINT32_MAX);
+    g_assert_cmphex(qtest_readl(qts, pc + 0x110), ==, 0xffcfffff);
+    qtest_writel(qts, pc + 0x120, UINT32_MAX);
+    g_assert_cmphex(qtest_readl(qts, pc + 0x120), ==, 0x3f);
+    qtest_writel(qts, pc + 0x110, 0);
+    qtest_writel(qts, pc + 0x114, UINT32_MAX);
+    g_assert_cmphex(qtest_readl(qts, pc + 0x110), ==, 0xffcfffff);
+    qtest_writel(qts, pc + 0x118, UINT32_MAX);
+    g_assert_cmphex(qtest_readl(qts, pc + 0x110), ==, 0);
+    qtest_writel(qts, pc + 0x124, UINT32_MAX);
+    g_assert_cmphex(qtest_readl(qts, pc + 0x120), ==, 0x3f);
+    /* the other ports are not measured: all bits hold */
+    qtest_writel(qts, GPIO + 0x110, UINT32_MAX);
+    g_assert_cmphex(qtest_readl(qts, GPIO + 0x110), ==, UINT32_MAX);
+
+    /* PC17's field: 0 and 1 pull up, 2 and 3 pull down */
+    static const struct { uint32_t field; unsigned level; } pc17[] = {
+        { 0, 1 }, { 1, 1 }, { 2, 0 }, { 3, 0 },
+    };
+    for (unsigned i = 0; i < ARRAY_SIZE(pc17); i++) {
+        qtest_writel(qts, pc + 0x120, pc17[i].field << 2);
+        g_assert_cmpuint(pin(qts, 2, 17), ==, pc17[i].level);
+    }
+    qtest_quit(qts);
+
+    /* T20X, measured on PC9: PXPEN clear pulls down, set pulls up */
     qts = qtest_init("-machine ingenic-t20 "
-                     "-global ingenic-gpio.float-pb=0xffffffff");
-    qtest_writel(qts, GPIO + 0x100 + 0x60, 0);
-    g_assert_cmphex(qtest_readl(qts, GPIO + 0x100) & 0x00060000, ==,
-                    0x00060000);
+                     "-global ingenic-gpio.float-pc=0x00000200");
+    g_assert_cmphex(qtest_readl(qts, GPIO + 0x260), ==, 0x00010000);
+    g_assert_cmpuint(pc9(qts), ==, 0);
+    g_assert_cmpuint((qtest_readl(qts, GPIO + 0x200) >> 8 & 1), ==, 1);
+    qtest_writel(qts, GPIO + 0x264, 1u << 9);
+    g_assert_cmpuint(pc9(qts), ==, 1);
+    qtest_writel(qts, GPIO + 0x268, 1u << 9);
+    g_assert_cmpuint(pc9(qts), ==, 0);
+    qtest_quit(qts);
+}
+
+/* T23DL PB18 and T31X PB28, measured: the float-pad levels */
+static void test_pull_free(void)
+{
+    static const struct { const char *args; } parts[] = {
+        { "-machine ingenic-t31 -global ingenic-t31.soc-variant=t31x "
+          "-global ingenic-gpio.float-pb=0x10000000" },
+        { "-machine ingenic-t23 -global ingenic-t31.soc-variant=t23dl "
+          "-global ingenic-gpio.float-pb=0x00040000" },
+    };
+    static const unsigned bits[] = { 28, 18 };
+
+    for (unsigned i = 0; i < ARRAY_SIZE(parts); i++) {
+        QTestState *qts = qtest_init(parts[i].args);
+        uint32_t pb = GPIO + 0x1000, b = 1u << bits[i];
+
+        /* clear both enables: no pull reads 0 */
+        qtest_writel(qts, pb + 0x118, b);
+        qtest_writel(qts, pb + 0x128, b);
+        g_assert_cmpuint(pin(qts, 1, bits[i]), ==, 0);
+        /* up reads 1, down 0 */
+        qtest_writel(qts, pb + 0x114, b);
+        g_assert_cmpuint(pin(qts, 1, bits[i]), ==, 1);
+        qtest_writel(qts, pb + 0x118, b);
+        qtest_writel(qts, pb + 0x124, b);
+        g_assert_cmpuint(pin(qts, 1, bits[i]), ==, 0);
+        /* both, from down: no pull, it keeps the 0 */
+        qtest_writel(qts, pb + 0x114, b);
+        g_assert_cmpuint(pin(qts, 1, bits[i]), ==, 0);
+        /* both, from up: it keeps the 1 */
+        qtest_writel(qts, pb + 0x128, b);
+        g_assert_cmpuint(pin(qts, 1, bits[i]), ==, 1);
+        qtest_writel(qts, pb + 0x124, b);
+        g_assert_cmpuint(pin(qts, 1, bits[i]), ==, 1);
+        /* leaving both for down reads 0 again */
+        qtest_writel(qts, pb + 0x118, b);
+        g_assert_cmpuint(pin(qts, 1, bits[i]), ==, 0);
+        qtest_quit(qts);
+    }
+
+    /* a T32LQ's pads are not measured: no pull and both read as before */
+    QTestState *qts = qtest_init("-machine ingenic-t32 "
+                                 "-global ingenic-gpio.float-pb=0x00040000");
+    qtest_writel(qts, GPIO + 0x1118, 1u << 18);
+    qtest_writel(qts, GPIO + 0x1128, 1u << 18);
+    g_assert_cmpuint(pin(qts, 1, 18), ==, 1);
+    qtest_writel(qts, GPIO + 0x1124, 1u << 18);
+    qtest_writel(qts, GPIO + 0x1114, 1u << 18);
+    g_assert_cmpuint(pin(qts, 1, 18), ==, 1);
     qtest_quit(qts);
 }
 
@@ -275,5 +369,6 @@ int main(int argc, char **argv)
     qtest_add_func("ingenic-gpio/pads", test_pads);
     qtest_add_func("ingenic-gpio/pull/split", test_pull_split);
     qtest_add_func("ingenic-gpio/pull/field", test_pull_field);
+    qtest_add_func("ingenic-gpio/pull/free", test_pull_free);
     return g_test_run();
 }

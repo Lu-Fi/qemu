@@ -26,9 +26,10 @@
  * guest writes, with set and clear ports at +4 and +8 as the pulls have;
  * the T32's PxUPD, off a 0x10 boundary, has none. The T30's, measured,
  * keep only the bits of the pins a port has (two a pin in the pulls and
- * drive strength), and its 0x100 drops a write. The T20's pull disable at
- * 0x60, which the T21's and T30's vendor U-Boot still writes, reads 0 and
- * drops writes on both.
+ * drive strength), and its 0x100 drops a write. A T21N's port C keeps its
+ * pins' bits too: 0x110 reads 0xffcfffff and 0x120 0x3f after all ones.
+ * The T20's pull disable at 0x60, which the T21's and T30's vendor U-Boot
+ * still writes, reads 0 and drops writes on both.
  *
  * The pulls are at 0x110 and 0x120 from the T21 on, in two layouts. T21
  * and T30: a two-bit field a pin, pins 0-15 in 0x110 and 16-31 in 0x120,
@@ -38,7 +39,9 @@
  * and 0 with it at 2; a T23N's and a T31X's follow bit n of 0x110 up and
  * bit n of 0x120 down, and the field layout moves nothing there. The T10
  * and T20 have a pull disable bit a pin at 0x60, which their vendor kernel
- * alone writes: which way each pad's pull goes is not measured.
+ * alone writes. Measured on a T20X's PC9 (its other pads are held low by
+ * the board): the bit clear pulls down, set pulls up. The T10's is not.
+ * A T21N's PC17 field 3 pulls down as 2 does, and 0 pulls up as 1 does.
  *
  * A reset gives each port
  * the values its part's bootrom leaves on silicon, as the bootrom's USB
@@ -55,11 +58,13 @@
  * float-pa .. float-pf name the pads nothing outside holds: such a pad
  * reads 0 while its pull-down is on and nothing else takes it low, as on
  * silicon, where a pad's reset pull-down shows in the bootrom's PXPIN. With
- * its pull-up on, or no pull, it reads as any other pad, high; a pad with
- * no pull floats on silicon and reads what its board leaves on it. No pad
- * floats by default: a board's pull-up resistors, which beat the internal
- * pull-downs, are not modelled, and a button or a card-detect pad left to
- * its reset pull-down would read pressed, or a card in.
+ * its pull-up on it reads as any other pad, high. A T23's PB18 and a T31's
+ * PB28, measured, read 0 with no pull and keep the level they had when both
+ * enables are on; the other parts' pads with no pull read high, as not
+ * measured. No pad floats by default: a board's pull-up resistors, which
+ * beat the internal pull-downs, are not modelled, and a button or a
+ * card-detect pad left to its reset pull-down would read pressed, or a card
+ * in.
  * pin-pX, int-pX, msk-pX, pat1-pX, pat0-pX and flg-pX read the port back.
  *
  * Wires: "pad" outputs (32 per port) give the level each pad drives,
@@ -251,7 +256,9 @@ struct IngenicGpioFamily {
  * The pull registers' layout: the T10's and T20's disable bits at 0x60, a
  * two-bit field a pin, or an up and a down enable bit a pin
  */
-enum { PULL_FIXED, PULL_FIELD, PULL_SPLIT };
+enum { PULL_FIXED, PULL_FIELD, PULL_FIELD_T21, PULL_SPLIT, PULL_SPLIT_FREE,
+       PULL_PXPEN };
+#define PXPEN       0x060
 #define PXPULL0     0x110
 #define PXPULL1     0x120
 
@@ -322,6 +329,17 @@ static const uint32_t ingenic_gpio_pins_t30[] = {
 static const uint32_t ingenic_gpio_pinread_t30[] = {
     UINT32_MAX, UINT32_MAX, 0x1ffffbff, 0x0fcff3fc
 };
+/*
+ * Port C's pins, as a T21N keeps them in its pull registers (measured: 0x110
+ * reads 0xffcfffff and 0x120 0x3f after a write of all ones); the other
+ * ports' pins are not measured
+ */
+static const uint32_t ingenic_gpio_pins_t21[] = {
+    UINT32_MAX, UINT32_MAX, 0x0007fbff, UINT32_MAX, UINT32_MAX, UINT32_MAX
+};
+static const IngenicGpioPadBits ingenic_gpio_bits_t21[] = {
+    { 0x110, PAD_LO }, { 0x120, PAD_HI }, { 0 }
+};
 static const IngenicGpioPadBits ingenic_gpio_bits_t30[] = {
     { 0x100, PAD_RO }, { 0x110, PAD_LO }, { 0x120, PAD_HI },
     { 0x130, PAD_LO }, { 0x140, PAD_HI }, { 0x150, PAD_PIN },
@@ -384,7 +402,7 @@ static const IngenicGpioFamily ingenic_gpio_families[] = {
     { "t10", { 0x060, 0x090 }, ingenic_gpio_reset_t10,
       .pwm = ingenic_gpio_pwm_legacy },
     { "t20", { 0x060, 0x090 }, ingenic_gpio_reset_t20,
-      .pwm = ingenic_gpio_pwm_legacy },
+      .pwm = ingenic_gpio_pwm_legacy, .pull = PULL_PXPEN },
     /*
      * glitch filters 0-3, VDDIO, pulls (two bits a pin: pins 0-15, then
      * 16-31), drive strength low and high, slew rate, Schmitt trigger,
@@ -392,14 +410,15 @@ static const IngenicGpioFamily ingenic_gpio_families[] = {
      */
     { "t21", { 0x070, 0x080, 0x090, 0x0a0, 0x100, 0x110, 0x120, 0x130,
                0x140, 0x150, 0x160, 0x180 }, ingenic_gpio_reset_t21,
-      .absent = 0x060, .pwm = ingenic_gpio_pwm_t21, .pull = PULL_FIELD },
+      ingenic_gpio_pins_t21, ingenic_gpio_bits_t21, 0x060, NULL,
+      ingenic_gpio_pwm_t21, PULL_FIELD_T21 },
     /*
      * power domain, pull-up and pull-down enables, drive strength low and
      * high, slew, Schmitt
      */
     { "t23", { 0x100, 0x110, 0x120, 0x130, 0x140, 0x150, 0x160 },
       ingenic_gpio_reset_t23, .pwm = ingenic_gpio_pwm_t23,
-      .pull = PULL_SPLIT },
+      .pull = PULL_SPLIT_FREE },
     /*
      * VDDIO, pulls and drive strength (two bits a pin: pins 0-15, then
      * 16-31), slew rate, Schmitt trigger, receiver enable
@@ -409,7 +428,7 @@ static const IngenicGpioFamily ingenic_gpio_families[] = {
       0x060, ingenic_gpio_pinread_t30, ingenic_gpio_pwm_t30, PULL_FIELD },
     { "t31", { 0x100, 0x110, 0x120, 0x130, 0x140, 0x150, 0x160 },
       ingenic_gpio_reset_t31, .pwm = ingenic_gpio_pwm_t31,
-      .pull = PULL_SPLIT },
+      .pull = PULL_SPLIT_FREE },
     /*
      * glitch filters, power domain, pulls, drive strength 0 and 1, slew,
      * Schmitt, shadow mode and its update
@@ -515,8 +534,12 @@ static uint32_t gpio_outputs(IngenicGpioPort *p)
 }
 
 /*
- * The pads of port @n with their pull-down on and no pull-up. Both enable
- * bits set, and a field of 3, are not measured: they read as a pull-up.
+ * The floating pads of port @n that read low: with their pull-down on and
+ * no pull-up, and where measured with no pull at all. A T23 and a T31 free
+ * pad (PB18, PB28) reads 0 with no pull, and keeps its level with both
+ * enables on, see gpio_pull_both(); a T20 pad (PC9) reads low with its
+ * PXPEN bit clear. Elsewhere both enable bits set read as a pull-up, as
+ * does no pull.
  */
 static uint32_t gpio_pull_down(IngenicGpioState *s, unsigned n)
 {
@@ -528,15 +551,39 @@ static uint32_t gpio_pull_down(IngenicGpioState *s, unsigned n)
     switch (s->fam->pull) {
     case PULL_SPLIT:
         return r1 & ~r0;
+    case PULL_SPLIT_FREE:
+        return ~r0;
+    case PULL_PXPEN:
+        return ~pad[(PXPEN - INGENIC_GPIO_PAD_BASE) >> 4];
     case PULL_FIELD:
+    case PULL_FIELD_T21:
         for (unsigned i = 0; i < 16; i++) {
-            down |= (extract32(r0, 2 * i, 2) == 2) << i;
-            down |= (uint32_t)(extract32(r1, 2 * i, 2) == 2) << (16 + i);
+            /* a field of 3 is a pull-down on a T21N's PC17, not a T30's */
+            unsigned lo = extract32(r0, 2 * i, 2);
+            unsigned hi = extract32(r1, 2 * i, 2);
+
+            down |= (lo == 2 || (lo == 3 && s->fam->pull == PULL_FIELD_T21))
+                    << i;
+            down |= (uint32_t)(hi == 2 ||
+                               (hi == 3 && s->fam->pull == PULL_FIELD_T21))
+                    << (16 + i);
         }
         return down;
     default:
         return 0;
     }
+}
+
+/* The pads with both pull enables on: no pull, they keep their level */
+static uint32_t gpio_pull_both(IngenicGpioState *s, unsigned n)
+{
+    const uint32_t *pad = s->port[n].pad;
+
+    if (s->fam->pull != PULL_SPLIT_FREE) {
+        return 0;
+    }
+    return pad[(PXPULL0 - INGENIC_GPIO_PAD_BASE) >> 4] &
+           pad[(PXPULL1 - INGENIC_GPIO_PAD_BASE) >> 4];
 }
 
 static uint32_t gpio_level(IngenicGpioState *s, unsigned n)
@@ -545,7 +592,10 @@ static uint32_t gpio_level(IngenicGpioState *s, unsigned n)
     uint32_t out = gpio_outputs(p), in = p->in;
 
     if (s->floating[n]) {
+        uint32_t both = s->floating[n] & gpio_pull_both(s, n);
+
         in &= ~(s->floating[n] & gpio_pull_down(s, n));
+        in = (in & ~both) | (s->held[n] & both);
     }
     return (out & p->pat0) | (~out & in);
 }
@@ -714,6 +764,7 @@ static void gpio_load(IngenicGpioState *s, unsigned n)
         }
         gpio_update(s, n);
     }
+    memset(s->held, 0, sizeof(s->held));
     memset(s->zset, 0, sizeof(s->zset));
     memset(s->zclr, 0, sizeof(s->zclr));
 }
@@ -802,10 +853,22 @@ static void ingenic_gpio_write(void *opaque, hwaddr offset,
     pad = gpio_pad(s, p, po, &op);
     if (pad) {
         uint32_t keep = gpio_pad_keep(s, n, po - op);
+        bool pulls = s->floating[n] &&
+                     (po - op == PXPULL0 || po - op == PXPULL1 ||
+                      po - op == PXPEN);
+        uint32_t was = 0, both_was = 0;
 
+        if (pulls) {
+            was = gpio_level(s, n);
+            both_was = gpio_pull_both(s, n);
+        }
         v = op == 4 ? *pad | v : op == 8 ? *pad & ~v : v;
         *pad = (*pad & ~keep) | (v & keep);
-        if (s->floating[n] && (po - op == PXPULL0 || po - op == PXPULL1)) {
+        if (pulls) {
+            uint32_t both = gpio_pull_both(s, n);
+
+            s->held[n] = (s->held[n] & both_was & both) |
+                         (was & both & ~both_was);
             gpio_update(s, n);
         }
         return;
@@ -1063,7 +1126,7 @@ static const VMStateDescription vmstate_ingenic_gpio_port = {
 
 static const VMStateDescription vmstate_ingenic_gpio = {
     .name = TYPE_INGENIC_GPIO,
-    .version_id = 1,
+    .version_id = 2,
     .minimum_version_id = 1,
     .fields = (const VMStateField[]) {
         VMSTATE_STRUCT_ARRAY(port, IngenicGpioState, INGENIC_GPIO_MAX_PORTS,
@@ -1071,6 +1134,8 @@ static const VMStateDescription vmstate_ingenic_gpio = {
         VMSTATE_UINT32_ARRAY(outside, IngenicGpioState,
                              INGENIC_GPIO_MAX_PORTS),
         VMSTATE_UINT32_ARRAY(pulled, IngenicGpioState, INGENIC_GPIO_MAX_PORTS),
+        VMSTATE_UINT32_ARRAY_V(held, IngenicGpioState, INGENIC_GPIO_MAX_PORTS,
+                               2),
         VMSTATE_UINT32_ARRAY(zset, IngenicGpioState, 4),
         VMSTATE_UINT32_ARRAY(zclr, IngenicGpioState, 4),
         VMSTATE_END_OF_LIST()
