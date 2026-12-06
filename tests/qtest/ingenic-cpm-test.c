@@ -291,6 +291,18 @@ static void test_a1_mac0phyc(const void *data)
     qtest_quit(qts);
 }
 
+static void test_a1_msc_cdr(const void *data)
+{
+    QTestState *qts = qtest_init("-machine ingenic-a1");
+
+    /* CE and busy never read back, the divider and source do */
+    for (int reg = 0x98; reg <= 0x9c; reg += 4) {
+        qtest_writel(qts, CPM + reg, 0xf0308007);
+        g_assert_cmphex(qtest_readl(qts, CPM + reg), ==, 0xc0308007);
+    }
+    qtest_quit(qts);
+}
+
 static void test_scratch_pad(const void *data)
 {
     const char *machine = data;
@@ -401,6 +413,7 @@ int main(int argc, char **argv)
     qtest_add_data_func("ingenic-cpm/scratch-pad/t41", "ingenic-t41",
                         test_scratch_pad);
     qtest_add_data_func("ingenic-cpm/mac0phyc/a1", NULL, test_a1_mac0phyc);
+    qtest_add_data_func("ingenic-cpm/msc-cdr/a1", NULL, test_a1_msc_cdr);
     qtest_add_data_func("ingenic-cpm/scratch-pad/a1", "ingenic-a1",
                         test_scratch_pad);
     return g_test_run();

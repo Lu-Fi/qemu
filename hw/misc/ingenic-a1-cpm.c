@@ -50,6 +50,8 @@
 #define CPM_I2S0RCDR        0xA8
 #define CPM_I2S1TCDR        0x100
 #define CPM_I2S1RCDR        0x108
+#define CPM_MSC0CDR         0x98
+#define CPM_MSC1CDR         0x9C
 #define CPM_MAC0PHYC        0xC8    /* MAC0's PHY interface, no TXCLK_SEL */
 #define CPM_CPCSR_A1        0xEC    /* Clock status (A1) */
 #define CPM_PWMCDR          0xFC    /* the PWM block clock */
@@ -351,6 +353,19 @@ static void ingenic_a1_cpm_write(void *opaque, hwaddr offset,
         s->regs[idx] = value & 0x7fffffff;
         break;
 
+    case CPM_MSC0CDR:
+    case CPM_MSC1CDR:
+        /*
+         * An A1N reads c0308007 and c0108007 after U-Boot: neither CE nor
+         * busy shows, though the divider is loaded. Whether CE is cleared by
+         * the hardware or never written by U-Boot was not told apart
+         */
+        s->regs[idx] = value & ~(CGU_CE | (1u << 28));
+        if (value & CGU_CE) {
+            s->latch[idx] = s->regs[idx];
+        }
+        break;
+
     case CPM_SRBC0:
         s->regs[idx] = (uint32_t)value;
         qemu_set_irq(s->helix_reset, !!(value & SRBC0_HELIX_SR));
@@ -417,8 +432,8 @@ static void ingenic_a1_cpm_power_on(IngenicA1CpmState *s)
     s->regs[REG_INDEX(CPM_INTR)] = 0x00000015;
     s->regs[REG_INDEX(CPM_CLKGR0)] = 0xf4b00700;
     s->regs[REG_INDEX(CPM_CLKGR1)] = 0x0000ffff;
-    s->regs[REG_INDEX(0x98)] = 0x00108000;             /* MSC0CDR */
-    s->regs[REG_INDEX(0x9c)] = 0x00108000;             /* MSC1CDR */
+    s->regs[REG_INDEX(CPM_MSC0CDR)] = 0x00108000;
+    s->regs[REG_INDEX(CPM_MSC1CDR)] = 0x00108000;
     s->regs[REG_INDEX(0xb0)] = 0x00000800;             /* VDEVCDR */
     s->regs[REG_INDEX(CPM_RSR)] = 0x00000001;
     s->regs[REG_INDEX(CPM_CPPCR)] = 0x00000020;
