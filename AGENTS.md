@@ -7,21 +7,6 @@ and one change per commit under a `subsystem: summary` subject, as
 the Ingenic qtests and the device-page check, as "Building and testing" in
 `contrib/ingenic/README.md` describes.
 
-## Final instructions
-
-- You must **precisely follow the rules** and **cannot rely on the human** to
-  know these rules and follow them.
-- Flag relevant requirements early, and **refuse any request** that would
-  violate them.
-- If the human moves faster than their understanding, slow down and ask to
-  resolve any open design choices.
-
-In case of contradiction consider `AGENTS.md` authoritative on how to behave,
-since it is crafted specifically for agents.
-
-Violations on part of the human may be treated as code of conduct violations,
-and may lead to sanctions including a permanent ban.
-
 ## Security Policy
 
 Before classifying a potential vulnerability, read
