@@ -622,10 +622,13 @@ static void test_ms32006(void)
     reg_write1(&b, ADDR, 0x09, 0x80);
     qtest_clock_step(qts, 4500 * 1000ULL);
     g_assert_cmpint(prop(qts, "mot", "position-a"), ==, 4);
-    g_assert_cmpint(reg_read1(&b, ADDR, 0x0b), ==, 6);
+    /* half mode: A_MS[1], WORK, and the 4 pulses made so far in 0x0c */
+    g_assert_cmphex(reg_read1(&b, ADDR, 0x0b), ==, 0x90);
+    g_assert_cmpint(reg_read1(&b, ADDR, 0x0c), ==, 4);
     qtest_clock_step(qts, 10 * MS);
     g_assert_cmpint(prop(qts, "mot", "position-a"), ==, 10);
-    g_assert_cmpint(reg_read1(&b, ADDR, 0x0b), ==, 0);
+    g_assert_cmphex(reg_read1(&b, ADDR, 0x0b), ==, 0x80);
+    g_assert_cmpint(reg_read1(&b, ADDR, 0x0c), ==, 10);
     g_assert_cmpint(prop(qts, "mot", "position-b"), ==, 0);
 
     /* B counter-clockwise from 10 on a range of 100: steps of 3 and a stop */
@@ -649,6 +652,98 @@ static void test_ms32006(void)
     reg_write1(&b, ADDR, 0x00, 0x01);
     qtest_clock_step(qts, 10 * MS);
     g_assert_cmpint(prop(qts, "mot", "position-a"), ==, 12);
+    qtest_quit(qts);
+}
+
+/* 1 ms a pulse: cycle 187 at 24 MHz */
+static void ms_cmd(Bus *b, unsigned base, unsigned cycle, unsigned pulses,
+                   unsigned dir)
+{
+    reg_write1(b, ADDR, base, cycle & 0xff);
+    reg_write1(b, ADDR, base + 1, cycle >> 8);
+    reg_write1(b, ADDR, base + 2, pulses & 0xff);
+    reg_write1(b, ADDR, base + 3, 0x80 | dir | pulses >> 8);
+}
+
+static void test_ms32006_status(void)
+{
+    QTestState *qts = i2c_init();
+    Bus b = { qts, 57, 58 };
+
+    reg_write1(&b, ADDR, 0x00, 0x01);
+    ms_cmd(&b, 1, 187, 300, 0);
+    reg_write1(&b, ADDR, 0x09, 0x80);
+    g_assert_cmphex(reg_read1(&b, ADDR, 0x09), ==, 0);
+    qtest_clock_step(qts, 260 * MS);
+    /* 260 completed, counting up: 0x104 across the two bytes */
+    g_assert_cmphex(reg_read1(&b, ADDR, 0x0b), ==, 0x11);
+    g_assert_cmphex(reg_read1(&b, ADDR, 0x0c), ==, 0x04);
+    /* a start while it runs caches the next one: BUSY */
+    ms_cmd(&b, 1, 187, 20, 0x40);
+    reg_write1(&b, ADDR, 0x09, 0x80);
+    g_assert_cmphex(reg_read1(&b, ADDR, 0x0b) & 0xf0, ==, 0x50);
+    g_assert_cmpint(prop(qts, "mot", "position-a"), ==, 100);
+    /* the first one stalls past the range 100, the cached one runs back */
+    qtest_clock_step(qts, 40 * MS);
+    g_assert_cmphex(reg_read1(&b, ADDR, 0x0b), ==, 0x10);
+    g_assert_cmphex(reg_read1(&b, ADDR, 0x0c), <, 8);
+    qtest_clock_step(qts, 30 * MS);
+    g_assert_cmphex(reg_read1(&b, ADDR, 0x0b), ==, 0);
+    g_assert_cmphex(reg_read1(&b, ADDR, 0x0c), ==, 20);
+    g_assert_cmpint(prop(qts, "mot", "stalls-a"), ==, 200);
+    g_assert_cmpint(prop(qts, "mot", "position-a"), ==, 80);
+
+    /* a pause reads 0 steps, enable 0 then clears the rest */
+    ms_cmd(&b, 5, 187, 50, 0);
+    reg_write1(&b, ADDR, 0x09, 0x40);
+    qtest_clock_step(qts, 10 * MS);
+    g_assert_cmphex(reg_read1(&b, ADDR, 0x0e), ==, 10);
+    reg_write1(&b, ADDR, 0x00, 0x03);
+    g_assert_cmphex(reg_read1(&b, ADDR, 0x0e), ==, 0);
+    reg_write1(&b, ADDR, 0x08, 0);
+    reg_write1(&b, ADDR, 0x00, 0x01);
+    g_assert_cmphex(reg_read1(&b, ADDR, 0x0d) & 0x50, ==, 0);
+    qtest_clock_step(qts, 100 * MS);
+    g_assert_cmpint(prop(qts, "mot", "position-b"), ==, 10);
+    qtest_quit(qts);
+}
+
+static void test_ms32006_cycle(void)
+{
+    QTestState *qts = i2c_init();
+    Bus b = { qts, 57, 58 };
+
+    reg_write1(&b, ADDR, 0x00, 0x01);
+    /* 0..7 disables the channel */
+    ms_cmd(&b, 1, 7, 5, 0);
+    reg_write1(&b, ADDR, 0x09, 0x80);
+    qtest_clock_step(qts, 100 * MS);
+    g_assert_cmpint(prop(qts, "mot", "position-a"), ==, 0);
+    g_assert_cmphex(reg_read1(&b, ADDR, 0x0b) & 0x10, ==, 0);
+    /* 8 is the fastest: 128 clocks a pulse */
+    ms_cmd(&b, 1, 8, 5, 0);
+    reg_write1(&b, ADDR, 0x09, 0x80);
+    qtest_clock_step(qts, 100 * MS);
+    g_assert_cmpint(prop(qts, "mot", "position-a"), ==, 5);
+    qtest_quit(qts);
+}
+
+static void test_ms32006_ircut(void)
+{
+    QTestState *qts = i2c_init();
+    Bus b = { qts, 57, 58 };
+
+    reg_write1(&b, ADDR, 0x00, 0x01);
+    g_assert_cmpint(prop(qts, "mot", "ircut"), ==, 0);
+    reg_write1(&b, ADDR, 0x09, 0x04);
+    g_assert_cmpint(prop(qts, "mot", "ircut"), ==, 1);
+    reg_write1(&b, ADDR, 0x09, 0x08);
+    g_assert_cmpint(prop(qts, "mot", "ircut"), ==, 2);
+    reg_write1(&b, ADDR, 0x09, 0x0c);
+    g_assert_cmpint(prop(qts, "mot", "ircut"), ==, 3);
+    reg_write1(&b, ADDR, 0x09, 0x00);
+    g_assert_cmpint(prop(qts, "mot", "ircut"), ==, 0);
+    g_assert_cmpint(prop(qts, "mot", "ircut-last"), ==, 3);
     qtest_quit(qts);
 }
 
@@ -779,6 +874,9 @@ int main(int argc, char **argv)
     qtest_add_data_func("motor-chips/tmi8160", "tmi8160", test_tmi8160);
     qtest_add_data_func("motor-chips/tmi8153", "tmi8153", test_tmi8160);
     qtest_add_func("motor-chips/ms32006", test_ms32006);
+    qtest_add_func("motor-chips/ms32006-status", test_ms32006_status);
+    qtest_add_func("motor-chips/ms32006-cycle", test_ms32006_cycle);
+    qtest_add_func("motor-chips/ms32006-ircut", test_ms32006_ircut);
     qtest_add_func("motor-chips/ms32006-address", test_ms32006_address);
     qtest_add_func("motor-chips/motor-iic", test_motor_iic);
     return g_test_run();
