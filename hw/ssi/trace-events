@@ -62,3 +62,8 @@ allwinner_a10_spi_tx(uint8_t byte) "write 0x%02x"
 allwinner_a10_spi_rx(uint8_t byte) "read 0x%02x"
 allwinner_a10_spi_read(const char* regname, uint32_t value) "reg[%s] => 0x%08x"
 allwinner_a10_spi_write(const char* regname, uint32_t value) "reg[%s] <= 0x%08x"
+
+# spi-frame-peer.c
+spi_frame_peer_frame(uint32_t len, uint32_t queued) "frame of %u bytes, %u tx frames queued"
+spi_frame_peer_ready(int level) "ready line %d"
+spi_frame_peer_truncated(uint32_t len) "frame of %u bytes cut to 4096"
