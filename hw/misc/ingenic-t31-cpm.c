@@ -633,6 +633,7 @@ static void ingenic_t31_cpm_write(void *opaque, hwaddr offset,
             (value & MACPHYC_EPHY_EN) == MACPHYC_EPHY_EN) {
             s->regs[idx] ^= MACPHYC_EPHY_RSTSTAT;
         }
+        qemu_set_irq(s->mac_intf, s->regs[idx] & MACPHYC_PHYINTF);
         ingenic_t31_cpm_ephy_update(s);
         break;
     }
@@ -795,6 +796,8 @@ static void ingenic_t31_cpm_reset_exit(Object *obj, ResetType type)
     ingenic_t31_cpm_hash_clock(s, s->clkgr0_reset);
     ingenic_t31_cpm_update_stops(s);
     qemu_set_irq(s->otg_ram, s->regs[REG_INDEX(CPM_USBPCR)] & 1);
+    qemu_set_irq(s->mac_intf,
+                 s->regs[REG_INDEX(CPM_GMACPHYC)] & MACPHYC_PHYINTF);
     ingenic_t31_cpm_ephy_update(s);
 }
 
@@ -865,6 +868,7 @@ static void ingenic_t31_cpm_init(Object *obj)
     qdev_init_gpio_out_named(DEVICE(s), s->uart_clock, "uart-clock",
                              INGENIC_T31_CPM_UARTS);
     qdev_init_gpio_out_named(DEVICE(s), &s->ephy_up, "ephy-up", 1);
+    qdev_init_gpio_out_named(DEVICE(s), &s->mac_intf, "mac-intf", 1);
     qdev_init_gpio_in_named(DEVICE(s), ingenic_t31_cpm_mac_speed,
                             "mac-speed", 1);
     s->cpu_clk = qdev_init_clock_out(DEVICE(s), "cpu-clk");

@@ -58,6 +58,7 @@ struct IngenicT31CpmState {
     qemu_irq ivdc_clock;        /* the T23's IVDC: VPUCDR not stopped */
     qemu_irq ivdc_gate;         /* CLKGR1's ivdc-gate bit clear */
     qemu_irq lzma_clock;        /* CLKGR1's lzma-gates bits all clear */
+    qemu_irq mac_intf;          /* MACPHYC's INTF, bits 2:0, to the GMAC */
     qemu_irq ephy_up;           /* the T21's ePHY: selected, on, not reset */
     qemu_irq uart_clock[INGENIC_T31_CPM_UARTS];
     /* The CPU clock, from CPCCR and the PLLs */

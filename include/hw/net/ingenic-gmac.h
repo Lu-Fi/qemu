@@ -34,6 +34,8 @@ struct IngenicGmacState {
     bool has_phy;               /* a PHY at MDIO address 0 */
     bool mdio_hold;             /* no pull-up: the bus keeps its last bit */
     uint32_t hw_feature;        /* DMA_HW_FEATURE, as the SoC's MAC reads it */
+    bool intf_cpm;              /* ACTPHYIF follows the CPM's MACPHYC INTF */
+    uint8_t phy_intf;           /* the CPM's "phy-intf" line */
     bool rx_suspended;          /* RU: the DMA waits for a poll demand */
     bool tx_stopped;            /* jabber timeout: ST must be cycled */
     QEMUTimer *rx_wd;           /* RIWT: RI for frames received with DIC */

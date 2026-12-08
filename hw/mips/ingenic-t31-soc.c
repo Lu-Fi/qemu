@@ -1744,6 +1744,17 @@ static void ingenic_t31_realize(DeviceState *dev, Error **errp)
         }
     }
     qdev_prop_set_bit(DEVICE(&s->gmac), "ephy", ingenic_t31_has_ephy(s));
+    /*
+     * A T20 silicon's MAC reports the interface its CPM selects as the
+     * active PHY interface (RMII read back after U-Boot had selected it)
+     */
+    if (s->variant &&
+        extract32(((const T31Variant *)s->variant)->cpuid, 12, 16) == 0x2000) {
+        qdev_prop_set_bit(DEVICE(&s->gmac), "intf-cpm", true);
+        qdev_connect_gpio_out_named(DEVICE(&s->cpm), "mac-intf", 0,
+                                    qdev_get_gpio_in_named(DEVICE(&s->gmac),
+                                                           "phy-intf", 0));
+    }
     sysbus_realize(SYS_BUS_DEVICE(&s->gmac), &error_fatal);
     sysbus_mmio_map(SYS_BUS_DEVICE(&s->gmac), 0,
                     s->memmap[INGENIC_T31_DEV_GMAC]);

@@ -256,6 +256,29 @@ static void test_mac_speed(const void *data)
     qtest_quit(qts);
 }
 
+/*
+ * The T20's MACPHYC keeps the INTF a driver writes beside the reset value's
+ * bit 30, and the MAC reports it as its active PHY interface (ACTPHYIF,
+ * HW feature bits 30:28); the other families' MACs do not follow it
+ */
+static void test_mac_intf(const void *data)
+{
+    const char *machine = data;
+    QTestState *qts = qtest_initf("-machine %s", machine);
+    bool t20 = !strcmp(machine, "ingenic-t20");
+    static const uint32_t intf[] = { 4, 1, 0, 4 };
+
+    g_assert_cmphex(qtest_readl(qts, GMAC + 0x1058) >> 28 & 7, ==, 0);
+    for (int i = 0; i < ARRAY_SIZE(intf); i++) {
+        qtest_writel(qts, CPM + 0xe8, intf[i]);
+        g_assert_cmphex(qtest_readl(qts, CPM + 0xe8) & 0x40000007, ==,
+                        0x40000000 | intf[i]);
+        g_assert_cmphex(qtest_readl(qts, GMAC + 0x1058) >> 28 & 7, ==,
+                        t20 ? intf[i] : 0);
+    }
+    qtest_quit(qts);
+}
+
 static void test_cpepcr(const void *data)
 {
     const char *machine = data;
@@ -417,6 +440,10 @@ int main(int argc, char **argv)
                         test_mac_speed);
     qtest_add_data_func("ingenic-cpm/mac-speed/t41", "ingenic-t41",
                         test_mac_speed);
+    qtest_add_data_func("ingenic-cpm/mac-intf/t20", "ingenic-t20",
+                        test_mac_intf);
+    qtest_add_data_func("ingenic-cpm/mac-intf/t31", "ingenic-t31",
+                        test_mac_intf);
     qtest_add_data_func("ingenic-cpm/cpepcr/t32", "ingenic-t32", test_cpepcr);
     qtest_add_data_func("ingenic-cpm/cpepcr/a1", "ingenic-a1", test_cpepcr);
     qtest_add_data_func("ingenic-cpm/i2s-duty/t21", "ingenic-t21",

@@ -276,6 +276,13 @@ static void gmac_update_link(IngenicGmacState *s)
     }
 }
 
+static void gmac_phy_intf(void *opaque, int n, int level)
+{
+    IngenicGmacState *s = opaque;
+
+    s->phy_intf = level & 7;
+}
+
 static void gmac_ephy_up(void *opaque, int n, int level)
 {
     IngenicGmacState *s = opaque;
@@ -1065,6 +1072,9 @@ static uint64_t ingenic_gmac_read(void *opaque, hwaddr offset,
             s->dma_regs[DMA_IDX(DMA_MISSED)] = 0;
             return v;
         case DMA_HW_FEATURE:
+            if (s->intf_cpm) {
+                return deposit32(s->hw_feature, 28, 3, s->phy_intf);
+            }
             return s->hw_feature;
         default:
             return s->dma_regs[DMA_IDX(dma_off)];
@@ -1261,6 +1271,7 @@ static void ingenic_gmac_reset_hold(Object *obj, ResetType type)
 {
     IngenicGmacState *s = INGENIC_GMAC(obj);
 
+    s->phy_intf = 0;
     gmac_mac_reset(s);
     gmac_dma_reset(s);
     ingenic_gmac_phy_reset(s);
@@ -1295,6 +1306,7 @@ static void ingenic_gmac_init(Object *obj)
     sysbus_init_irq(sbd, &s->irq);
     qdev_init_gpio_out_named(DEVICE(obj), &s->speed_100, "speed-100", 1);
     qdev_init_gpio_in_named(DEVICE(obj), gmac_ephy_up, "ephy-up", 1);
+    qdev_init_gpio_in_named(DEVICE(obj), gmac_phy_intf, "phy-intf", 1);
 }
 
 static int ingenic_gmac_post_load(void *opaque, int version_id)
@@ -1309,7 +1321,7 @@ static int ingenic_gmac_post_load(void *opaque, int version_id)
 
 static const VMStateDescription vmstate_ingenic_gmac = {
     .name = TYPE_INGENIC_GMAC,
-    .version_id = 3,
+    .version_id = 4,
     .minimum_version_id = 1,
     .post_load = ingenic_gmac_post_load,
     .fields = (const VMStateField[]) {
@@ -1323,6 +1335,7 @@ static const VMStateDescription vmstate_ingenic_gmac = {
         VMSTATE_BOOL_V(tx_stopped, IngenicGmacState, 2),
         VMSTATE_TIMER_PTR_V(rx_wd, IngenicGmacState, 3),
         VMSTATE_BOOL_V(ephy_up, IngenicGmacState, 3),
+        VMSTATE_UINT8_V(phy_intf, IngenicGmacState, 4),
         VMSTATE_END_OF_LIST()
     }
 };
@@ -1339,6 +1352,7 @@ static const Property ingenic_gmac_props[] = {
     DEFINE_PROP_BOOL("phy", IngenicGmacState, has_phy, true),
     DEFINE_PROP_BOOL("mdio-hold", IngenicGmacState, mdio_hold, false),
     DEFINE_PROP_BOOL("ephy", IngenicGmacState, ephy, false),
+    DEFINE_PROP_BOOL("intf-cpm", IngenicGmacState, intf_cpm, false),
     DEFINE_PROP_UINT32("hw-feature", IngenicGmacState, hw_feature,
                        0x090d0935),
 };
