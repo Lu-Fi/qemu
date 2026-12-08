@@ -379,6 +379,15 @@ static void ingenic_msc_run_command(IngenicMscState *s)
         s->data_buffered = 0;
         s->data_pos = 0;
         s->data_pending = false;
+        /*
+         * A busy command (R1b), such as the CMD12 that stops a
+         * multi-block read, completes when the card releases DAT0,
+         * which is at once here: the card is never busy. The T31 vendor
+         * U-Boot and Linux's jz4740_mmc wait for PRG_DONE after it.
+         */
+        if (cmdat & CMDAT_BUSY) {
+            s->reg_iflg |= IFLG_PRG_DONE;
+        }
     }
     ingenic_msc_update_irq(s);
 }

@@ -5,7 +5,8 @@
  * words (RTCNT, STAT.DATA_FIFO_AFULL); with DMAC.DMAEN and DMAC.DMASEL
  * set, MSC0 requests a PDMA channel on 0x1b for a read and 0x1a for a
  * write, either bit alone requests nothing, and IFLG.RXFIFO_RD_REQ reads
- * 0. A channel moves the card's blocks to RAM and back.
+ * 0. A channel moves the card's blocks to RAM and back. A busy (R1b)
+ * command, the CMD12 after a read, sets PRG_DONE.
  *
  * Copyright (C) 2026 Alfonso Gamboa <gtxent@gmail.com>
  *
@@ -32,15 +33,18 @@
 #define DMANDA          0x48
 #define RTCNT           0x5c
 
+#define STAT_PRG_DONE   (1u << 13)
 #define STAT_AFULL      (1u << 10)
 #define IFLG_DMA_DONE   (1u << 31)
 #define IFLG_DMAEND     (1u << 16)
 #define IFLG_FIFO_EMP   (1u << 13)
 #define IFLG_RD_REQ     (1u << 5)
+#define IFLG_PRG_DONE   (1u << 1)
 #define IFLG_TRAN_DONE  (1u << 0)
 
-/* CMDAT: response type, data, write, 4-bit bus */
+/* CMDAT: response type, busy, data, write, 4-bit bus */
 #define R1              0x401
+#define R1B             0x441
 #define R2              0x402
 #define R3              0x403
 #define R1_READ         0x409
@@ -210,6 +214,31 @@ static void test_rx(void)
     qtest_quit(qts);
 }
 
+/*
+ * The T31 vendor U-Boot stops a multi-block read with CMD12, R1b, after
+ * clearing IFLG, and then waits for STAT.PRG_DONE: a busy command sets
+ * it, a plain one does not
+ */
+static void test_busy(void)
+{
+    QTestState *qts = card_init();
+
+    ch_start(qts, MSC0 + RXFIFO, BUF, 2 * 128, REQ_RX, DCM_DAI_W);
+    read_blocks(qts, 2, 3, R1_READ | RTRG(1));
+    g_assert_cmphex(qtest_readl(qts, CH(DTC)), ==, 0);
+    qtest_writel(qts, MSC0 + IFLG, ~0u);
+    g_assert_cmphex(qtest_readl(qts, MSC0 + STAT) & STAT_PRG_DONE, ==, 0);
+    cmd(qts, 12, 0, R1B);
+    g_assert_cmphex(qtest_readl(qts, MSC0 + STAT) & STAT_PRG_DONE, ==,
+                    STAT_PRG_DONE);
+    g_assert_cmphex(qtest_readl(qts, MSC0 + IFLG) & IFLG_PRG_DONE, ==,
+                    IFLG_PRG_DONE);
+
+    cmd(qts, 16, 512, R1);
+    g_assert_cmphex(qtest_readl(qts, MSC0 + STAT) & STAT_PRG_DONE, ==, 0);
+    qtest_quit(qts);
+}
+
 /* A channel on 0x1a writes a block from RAM */
 static void test_tx(void)
 {
@@ -314,6 +343,7 @@ int main(int argc, char **argv)
     qtest_add_func("ingenic-msc-dma/no-request", test_no_request);
     qtest_add_func("ingenic-msc-dma/rx", test_rx);
     qtest_add_func("ingenic-msc-dma/tx", test_tx);
+    qtest_add_func("ingenic-msc-dma/busy", test_busy);
     qtest_add_func("ingenic-msc-dma/bad-buffer", test_bad_buffer);
     ret = g_test_run();
     unlink(img_path);
