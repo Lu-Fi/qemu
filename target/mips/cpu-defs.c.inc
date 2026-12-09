@@ -393,8 +393,13 @@ const mips_def_t mips_defs[] =
          */
         .CP1_fcr0 = (1 << FCR0_HAS2008) | (1 << FCR0_L) | (1 << FCR0_W) |
                     (1 << FCR0_PS) | (1 << FCR0_D) | (1 << FCR0_S),
+        /*
+         * FCSR.MAC2008 is writable and makes COP1X MADD fused (T31X: MADD,
+         * MSUB, NMADD and NMSUB in S, D and PS). It resets to 0; see
+         * mips_cpu_reset_hold() for what user emulation does.
+         */
         .CP1_fcr31 = (1 << FCR31_ABS2008) | (1 << FCR31_NAN2008),
-        .CP1_fcr31_rw_bitmask = 0xFF83FFFF,
+        .CP1_fcr31_rw_bitmask = 0xFF93FFFF,
         .SEGBITS = 32,
         .PABITS = 32,
         /*
@@ -406,7 +411,8 @@ const mips_def_t mips_defs[] =
                      MIPS_FPU_ABS_ARITH | MIPS_FPU_ABS_QNAN |
                      MIPS_FPU_CVT_L_FR0 | MIPS_FPU_CVTSD_INF |
                      MIPS_FPU_PS_FR0 | MIPS_FPU_CVT_PX_MOV |
-                     MIPS_FPU_FTZ_IN | MIPS_FPU_ALNV_ZERO,
+                     MIPS_FPU_FTZ_IN | MIPS_FPU_ALNV_ZERO |
+                     MIPS_FPU_FUSED_MADD,
         .mmu_type = MMU_TYPE_R4000,
         /* Two counters; event 5 counts issued instructions; no interrupt */
         .pmu_counters = 2,

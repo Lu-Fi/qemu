@@ -40,6 +40,22 @@ tests += {
   }
 }
 
+# COP1X multiply-add is fused on XBurst1 only
+tests += {
+  'test_xburst_madd.c': {
+    'exe_name': 'test_xburst1_madd',
+    'cflags': ['-EL', '-mabi=32', '-march=mips32r2', '-mfp32', '-DFUSED=1'],
+    'qemu_args': ['-cpu', 'XBurstR2'],
+  }
+}
+tests += {
+  'test_xburst_madd.c': {
+    'exe_name': 'test_74kf_madd',
+    'cflags': ['-EL', '-mabi=32', '-march=mips32r2', '-mfp32', '-DNO_PS'],
+    'qemu_args': ['-cpu', '74Kf'],
+  }
+}
+
 if 'qemu-mipsel' in emulators
   tcg_tests += {
     'mipsel-linux-user': {

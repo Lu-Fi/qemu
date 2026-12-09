@@ -68,6 +68,7 @@ struct CPUMIPSFPUContext {
     uint32_t fcr31_rw_bitmask;
     uint32_t fcr31;
 #define FCR31_FS 24
+#define FCR31_MAC2008 20
 #define FCR31_ABS2008 19
 #define FCR31_NAN2008 18
 #define SET_FP_COND(num, env)     do { ((env).fcr31) |=                 \
@@ -119,6 +120,7 @@ struct CPUMIPSFPUContext {
 #define MIPS_FPU_FTZ_IN      (1 << 11) /* FS flushes inputs too; flushes signal */
 #define MIPS_FPU_FTZ_CMP     (1 << 12) /* FS flushes compare inputs too */
 #define MIPS_FPU_ALNV_ZERO   (1 << 13) /* ALNV.PS by rs & 7 not 0/4 gives 0 */
+#define MIPS_FPU_FUSED_MADD  (1 << 14) /* FCSR.MAC2008 makes COP1X madd fused */
 
 /* CP0 behaviour that the architecture leaves to the implementation */
 #define MIPS_CP0_RANDOM_UP   (1 << 0) /* TLBWR steps Random up, Wired..top */

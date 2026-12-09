@@ -1706,11 +1706,65 @@ uint64_t HELPER(float_mina_d)(CPUMIPSState *env, uint64_t fs, uint64_t ft)
 
 /* ternary operations */
 
+/*
+ * COP1X multiply-add rounds the product, then the sum, except on XBurst1
+ * with FCSR.MAC2008 set, where it rounds once (all twelve forms measured on
+ * a T31X). Operands that are NaN take the unfused path, whose NaN selection
+ * is the legacy one.
+ */
+static inline bool fpu_fused_madd(CPUMIPSState *env)
+{
+    return (env->fpu_flags & MIPS_FPU_FUSED_MADD) &&
+           (env->active_fpu.fcr31 & (1 << FCR31_MAC2008));
+}
+
+static float32 fma_s(CPUMIPSState *env, float32 a, float32 b, float32 c,
+                     bool sub, bool neg)
+{
+    float_status *st = &env->active_fpu.fp_status;
+    float32 r;
+
+    if (fpu_fused_madd(env) &&
+        !float32_is_any_nan(a) && !float32_is_any_nan(b) &&
+        !float32_is_any_nan(c)) {
+        r = float32_muladd(a, b, c, sub ? float_muladd_negate_c : 0, st);
+    } else {
+        r = float32_mul(a, b, st);
+        r = sub ? float32_sub(r, c, st) : float32_add(r, c, st);
+    }
+    return neg ? nm_chs_s(env, r) : r;
+}
+
+static float64 fma_d(CPUMIPSState *env, float64 a, float64 b, float64 c,
+                     bool sub, bool neg)
+{
+    float_status *st = &env->active_fpu.fp_status;
+    float64 r;
+
+    if (fpu_fused_madd(env) &&
+        !float64_is_any_nan(a) && !float64_is_any_nan(b) &&
+        !float64_is_any_nan(c)) {
+        r = float64_muladd(a, b, c, sub ? float_muladd_negate_c : 0, st);
+    } else {
+        r = float64_mul(a, b, st);
+        r = sub ? float64_sub(r, c, st) : float64_add(r, c, st);
+    }
+    return neg ? nm_chs_d(env, r) : r;
+}
+
+static uint64_t fma_ps(CPUMIPSState *env, uint64_t a, uint64_t b, uint64_t c,
+                       bool sub, bool neg)
+{
+    uint32_t l = fma_s(env, a, b, c, sub, neg);
+    uint32_t h = fma_s(env, a >> 32, b >> 32, c >> 32, sub, neg);
+
+    return ((uint64_t)h << 32) | l;
+}
+
 uint64_t HELPER(float_madd_d)(CPUMIPSState *env, uint64_t fst0,
                               uint64_t fst1, uint64_t fst2)
 {
-    fst0 = float64_mul(fst0, fst1, &env->active_fpu.fp_status);
-    fst0 = float64_add(fst0, fst2, &env->active_fpu.fp_status);
+    fst0 = fma_d(env, fst0, fst1, fst2, false, false);
 
     update_fcr31(env, GETPC());
     return fst0;
@@ -1719,8 +1773,7 @@ uint64_t HELPER(float_madd_d)(CPUMIPSState *env, uint64_t fst0,
 uint32_t HELPER(float_madd_s)(CPUMIPSState *env, uint32_t fst0,
                               uint32_t fst1, uint32_t fst2)
 {
-    fst0 = float32_mul(fst0, fst1, &env->active_fpu.fp_status);
-    fst0 = float32_add(fst0, fst2, &env->active_fpu.fp_status);
+    fst0 = fma_s(env, fst0, fst1, fst2, false, false);
 
     update_fcr31(env, GETPC());
     return fst0;
@@ -1729,145 +1782,91 @@ uint32_t HELPER(float_madd_s)(CPUMIPSState *env, uint32_t fst0,
 uint64_t HELPER(float_madd_ps)(CPUMIPSState *env, uint64_t fdt0,
                                uint64_t fdt1, uint64_t fdt2)
 {
-    uint32_t fstl0 = fdt0 & 0XFFFFFFFF;
-    uint32_t fsth0 = fdt0 >> 32;
-    uint32_t fstl1 = fdt1 & 0XFFFFFFFF;
-    uint32_t fsth1 = fdt1 >> 32;
-    uint32_t fstl2 = fdt2 & 0XFFFFFFFF;
-    uint32_t fsth2 = fdt2 >> 32;
-
-    fstl0 = float32_mul(fstl0, fstl1, &env->active_fpu.fp_status);
-    fstl0 = float32_add(fstl0, fstl2, &env->active_fpu.fp_status);
-    fsth0 = float32_mul(fsth0, fsth1, &env->active_fpu.fp_status);
-    fsth0 = float32_add(fsth0, fsth2, &env->active_fpu.fp_status);
+    fdt0 = fma_ps(env, fdt0, fdt1, fdt2, false, false);
 
     update_fcr31(env, GETPC());
-    return ((uint64_t)fsth0 << 32) | fstl0;
+    return fdt0;
 }
 
 uint64_t HELPER(float_msub_d)(CPUMIPSState *env, uint64_t fst0,
-                             uint64_t fst1, uint64_t fst2)
+                              uint64_t fst1, uint64_t fst2)
 {
-    fst0 = float64_mul(fst0, fst1, &env->active_fpu.fp_status);
-    fst0 = float64_sub(fst0, fst2, &env->active_fpu.fp_status);
+    fst0 = fma_d(env, fst0, fst1, fst2, true, false);
 
     update_fcr31(env, GETPC());
     return fst0;
 }
 
 uint32_t HELPER(float_msub_s)(CPUMIPSState *env, uint32_t fst0,
-                             uint32_t fst1, uint32_t fst2)
+                              uint32_t fst1, uint32_t fst2)
 {
-    fst0 = float32_mul(fst0, fst1, &env->active_fpu.fp_status);
-    fst0 = float32_sub(fst0, fst2, &env->active_fpu.fp_status);
+    fst0 = fma_s(env, fst0, fst1, fst2, true, false);
 
     update_fcr31(env, GETPC());
     return fst0;
 }
 
 uint64_t HELPER(float_msub_ps)(CPUMIPSState *env, uint64_t fdt0,
-                              uint64_t fdt1, uint64_t fdt2)
+                               uint64_t fdt1, uint64_t fdt2)
 {
-    uint32_t fstl0 = fdt0 & 0XFFFFFFFF;
-    uint32_t fsth0 = fdt0 >> 32;
-    uint32_t fstl1 = fdt1 & 0XFFFFFFFF;
-    uint32_t fsth1 = fdt1 >> 32;
-    uint32_t fstl2 = fdt2 & 0XFFFFFFFF;
-    uint32_t fsth2 = fdt2 >> 32;
-
-    fstl0 = float32_mul(fstl0, fstl1, &env->active_fpu.fp_status);
-    fstl0 = float32_sub(fstl0, fstl2, &env->active_fpu.fp_status);
-    fsth0 = float32_mul(fsth0, fsth1, &env->active_fpu.fp_status);
-    fsth0 = float32_sub(fsth0, fsth2, &env->active_fpu.fp_status);
+    fdt0 = fma_ps(env, fdt0, fdt1, fdt2, true, false);
 
     update_fcr31(env, GETPC());
-    return ((uint64_t)fsth0 << 32) | fstl0;
+    return fdt0;
 }
 
 uint64_t HELPER(float_nmadd_d)(CPUMIPSState *env, uint64_t fst0,
-                             uint64_t fst1, uint64_t fst2)
+                              uint64_t fst1, uint64_t fst2)
 {
-    fst0 = float64_mul(fst0, fst1, &env->active_fpu.fp_status);
-    fst0 = float64_add(fst0, fst2, &env->active_fpu.fp_status);
-    fst0 = nm_chs_d(env, fst0);
+    fst0 = fma_d(env, fst0, fst1, fst2, false, true);
 
     update_fcr31(env, GETPC());
     return fst0;
 }
 
 uint32_t HELPER(float_nmadd_s)(CPUMIPSState *env, uint32_t fst0,
-                             uint32_t fst1, uint32_t fst2)
+                              uint32_t fst1, uint32_t fst2)
 {
-    fst0 = float32_mul(fst0, fst1, &env->active_fpu.fp_status);
-    fst0 = float32_add(fst0, fst2, &env->active_fpu.fp_status);
-    fst0 = nm_chs_s(env, fst0);
+    fst0 = fma_s(env, fst0, fst1, fst2, false, true);
 
     update_fcr31(env, GETPC());
     return fst0;
 }
 
 uint64_t HELPER(float_nmadd_ps)(CPUMIPSState *env, uint64_t fdt0,
-                              uint64_t fdt1, uint64_t fdt2)
+                               uint64_t fdt1, uint64_t fdt2)
 {
-    uint32_t fstl0 = fdt0 & 0XFFFFFFFF;
-    uint32_t fsth0 = fdt0 >> 32;
-    uint32_t fstl1 = fdt1 & 0XFFFFFFFF;
-    uint32_t fsth1 = fdt1 >> 32;
-    uint32_t fstl2 = fdt2 & 0XFFFFFFFF;
-    uint32_t fsth2 = fdt2 >> 32;
-
-    fstl0 = float32_mul(fstl0, fstl1, &env->active_fpu.fp_status);
-    fstl0 = float32_add(fstl0, fstl2, &env->active_fpu.fp_status);
-    fstl0 = nm_chs_s(env, fstl0);
-    fsth0 = float32_mul(fsth0, fsth1, &env->active_fpu.fp_status);
-    fsth0 = float32_add(fsth0, fsth2, &env->active_fpu.fp_status);
-    fsth0 = nm_chs_s(env, fsth0);
+    fdt0 = fma_ps(env, fdt0, fdt1, fdt2, false, true);
 
     update_fcr31(env, GETPC());
-    return ((uint64_t)fsth0 << 32) | fstl0;
+    return fdt0;
 }
 
 uint64_t HELPER(float_nmsub_d)(CPUMIPSState *env, uint64_t fst0,
-                             uint64_t fst1, uint64_t fst2)
+                              uint64_t fst1, uint64_t fst2)
 {
-    fst0 = float64_mul(fst0, fst1, &env->active_fpu.fp_status);
-    fst0 = float64_sub(fst0, fst2, &env->active_fpu.fp_status);
-    fst0 = nm_chs_d(env, fst0);
+    fst0 = fma_d(env, fst0, fst1, fst2, true, true);
 
     update_fcr31(env, GETPC());
     return fst0;
 }
 
 uint32_t HELPER(float_nmsub_s)(CPUMIPSState *env, uint32_t fst0,
-                             uint32_t fst1, uint32_t fst2)
+                              uint32_t fst1, uint32_t fst2)
 {
-    fst0 = float32_mul(fst0, fst1, &env->active_fpu.fp_status);
-    fst0 = float32_sub(fst0, fst2, &env->active_fpu.fp_status);
-    fst0 = nm_chs_s(env, fst0);
+    fst0 = fma_s(env, fst0, fst1, fst2, true, true);
 
     update_fcr31(env, GETPC());
     return fst0;
 }
 
 uint64_t HELPER(float_nmsub_ps)(CPUMIPSState *env, uint64_t fdt0,
-                              uint64_t fdt1, uint64_t fdt2)
+                               uint64_t fdt1, uint64_t fdt2)
 {
-    uint32_t fstl0 = fdt0 & 0XFFFFFFFF;
-    uint32_t fsth0 = fdt0 >> 32;
-    uint32_t fstl1 = fdt1 & 0XFFFFFFFF;
-    uint32_t fsth1 = fdt1 >> 32;
-    uint32_t fstl2 = fdt2 & 0XFFFFFFFF;
-    uint32_t fsth2 = fdt2 >> 32;
-
-    fstl0 = float32_mul(fstl0, fstl1, &env->active_fpu.fp_status);
-    fstl0 = float32_sub(fstl0, fstl2, &env->active_fpu.fp_status);
-    fstl0 = nm_chs_s(env, fstl0);
-    fsth0 = float32_mul(fsth0, fsth1, &env->active_fpu.fp_status);
-    fsth0 = float32_sub(fsth0, fsth2, &env->active_fpu.fp_status);
-    fsth0 = nm_chs_s(env, fsth0);
+    fdt0 = fma_ps(env, fdt0, fdt1, fdt2, true, true);
 
     update_fcr31(env, GETPC());
-    return ((uint64_t)fsth0 << 32) | fstl0;
+    return fdt0;
 }
 
 
