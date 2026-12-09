@@ -15541,7 +15541,7 @@ static void mips_tr_init_disas_context(DisasContextBase *dcbase, CPUState *cs)
     ctx->default_tcg_memop_mask = (!(ctx->insn_flags & ISA_NANOMIPS32) &&
                                   (ctx->insn_flags & (ISA_MIPS_R6 |
                                   INSN_LOONGSON3A))) ? MO_UNALN : MO_ALIGN;
-    if (tb_flags & TB_FLAG_MIPS_FIXADE) {
+    if (ctx->base.tb->cs_base & TB_CS_MIPS_FIXADE) {
         ctx->default_tcg_memop_mask = MO_UNALN;
     }
 

@@ -1302,11 +1302,10 @@ typedef struct CPUArchState {
 #define MIPS_HFLAG_TB_MASK (MIPS_HFLAG_TMASK | MIPS_HFLAG_BMASK | \
                             MIPS_HFLAG_HWRENA_ULR)
 
-#define TB_FLAG_MIPS_FIXADE  0x40000000
-
 /* TB cs_base bits, as hflags has no room left */
 #define TB_CS_MIPS_PMU      1   /* some counter counts the instructions run */
 #define TB_CS_MIPS_IWATCH   2   /* some watch pair watches fetches */
+#define TB_CS_MIPS_FIXADE   4   /* user mode: fix up unaligned */
 
 /* A watch match deferred by Status.EXL or ERL is pending in Cause.WP */
 #define CPU_INTERRUPT_WATCH CPU_INTERRUPT_TGT_INT_1

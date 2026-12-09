@@ -856,17 +856,13 @@ static TCGTBCPUState mips_get_tb_cpu_state(CPUState *cs)
     CPUMIPSState *env = cpu_env(cs);
     uint32_t flags = env->hflags & MIPS_HFLAG_TB_MASK;
 
-#ifdef CONFIG_USER_ONLY
-    if (!cs->prctl_unalign_sigbus) {
-        flags |= TB_FLAG_MIPS_FIXADE;
-    }
-#endif
-
     return (TCGTBCPUState){
         .pc = env->active_tc.PC,
         .flags = flags,
         .cs_base = (env->pmu_counting ? TB_CS_MIPS_PMU : 0)
-#if !defined(CONFIG_USER_ONLY)
+#ifdef CONFIG_USER_ONLY
+                   | (cs->prctl_unalign_sigbus ? 0 : TB_CS_MIPS_FIXADE)
+#else
                    | (env->watch_fetch ? TB_CS_MIPS_IWATCH : 0)
 #endif
                    ,
