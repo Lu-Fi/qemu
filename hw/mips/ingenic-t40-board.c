@@ -166,6 +166,17 @@ static void ingenic_t40_board_init(MachineState *machine)
         qdev_prop_set_bit(cpu, "big-endian", false);
         qdev_prop_set_uint32(cpu, "l2-cache-size",
                              ingenic_t40_l2_cache_size(s));
+        /*
+         * A T40's CPU1 reads Config1 0xbe67339b, C2 clear against CPU0's
+         * 0xbe6733db, and raises CpU (CE=2) on MXU3 even with Status.CU2
+         * set; measured on a T40XP. A kernel that sets CU2 there loops in
+         * do_cpu on the next MXU3 instruction, and the vendor kernel's
+         * SIGILL on CPU1 is do_cpu's smp_processor_id() == 1 branch, not
+         * do_ri. A T41NQ has MXU3 on both cores.
+         */
+        if (i > 0 && !ingenic_t40_cpu1_has_cop2(s)) {
+            qdev_prop_set_bit(cpu, "cop2-absent", true);
+        }
         qdev_realize(cpu, NULL, &error_fatal);
         s->cpu[i] = MIPS_CPU(cpu);
         cpu_mips_irq_init_cpu(s->cpu[i]);

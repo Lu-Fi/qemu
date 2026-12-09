@@ -1239,7 +1239,7 @@ typedef struct CPUArchState {
 #define EXCP_INST_NOTAVAIL 0x2 /* No valid instruction word for BadInstr */
     uint32_t hflags;    /* CPU State */
     /* TMASK defines different execution modes */
-#define MIPS_HFLAG_TMASK  0xBF5807FF
+#define MIPS_HFLAG_TMASK  0xFF5807FF
 #define MIPS_HFLAG_MODE   0x00007 /* execution modes                    */
     /*
      * The KSU flags must be the lowest bits in hflags. The flag order
@@ -1298,6 +1298,7 @@ typedef struct CPUArchState {
 #define MIPS_HFLAG_ITC_CACHE  0x8000000 /* CACHE instr. operates on ITC tag */
 #define MIPS_HFLAG_ERL   0x10000000 /* error level flag */
 #define MIPS_HFLAG_CU2   0x80000000 /* COP2 usable (Ingenic MXU2) */
+#define MIPS_HFLAG_COP2_ABSENT 0x40000000 /* no COP2: CpU whatever CU2 */
 #define MIPS_HFLAG_TB_MASK (MIPS_HFLAG_TMASK | MIPS_HFLAG_BMASK | \
                             MIPS_HFLAG_HWRENA_ULR)
 
@@ -1395,6 +1396,12 @@ struct ArchCPU {
     bool tlb_shadow;
     /* Whether Status.CU2 is implemented; without it MXU traps on CU2 */
     bool cop2;
+    /*
+     * Whether COP2 is absent altogether: Config1.C2 reads 0 and every COP2
+     * (MXU) instruction raises Coprocessor Unusable (CE=2) even with
+     * Status.CU2 set. The T40's second core is like that.
+     */
+    bool cop2_absent;
     /* Whether CP0 register 9 select 4 exists: the T32 and T33 have it */
     bool btbctl;
     /* PRId; 0 keeps the CPU model's */

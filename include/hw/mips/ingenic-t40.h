@@ -245,6 +245,8 @@ extern const hwaddr ingenic_t40_memmap[];
 
 /* L2 cache size of the variant's CPUs, available before realize */
 uint32_t ingenic_t40_l2_cache_size(IngenicT40State *s);
+/* Whether the second core has COP2 (MXU3): the T41's does, the T40's not */
+bool ingenic_t40_cpu1_has_cop2(IngenicT40State *s);
 
 /* Warn when @ram_size is less than the variant's DDR, before realize */
 void ingenic_t40_check_ram(IngenicT40State *s, uint64_t ram_size);

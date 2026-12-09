@@ -692,7 +692,7 @@ static void mips_cpu_realizefn(DeviceState *dev, Error **errp)
                                "l2-cache-size", errp)) {
         return;
     }
-    if (!cpu->mxu || !cpu->cop2) {
+    if (!cpu->mxu || !cpu->cop2 || cpu->cop2_absent) {
         cpu->reset_config1 &= ~(1 << CP0C1_C2);
     }
 
@@ -837,6 +837,7 @@ static const Property mips_cpu_properties[] = {
     DEFINE_PROP_BOOL("mxu", MIPSCPU, mxu, true),
     DEFINE_PROP_BOOL("tlb-shadow", MIPSCPU, tlb_shadow, true),
     DEFINE_PROP_BOOL("cop2", MIPSCPU, cop2, true),
+    DEFINE_PROP_BOOL("cop2-absent", MIPSCPU, cop2_absent, false),
     DEFINE_PROP_BOOL("btbctl", MIPSCPU, btbctl, false),
     DEFINE_PROP_UINT32("prid", MIPSCPU, prid, 0),
     DEFINE_PROP_UINT32("cycles-per-read", MIPSCPU, cycles_per_read, 0),

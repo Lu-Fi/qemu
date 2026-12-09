@@ -270,10 +270,15 @@ bool decode_ase_mxu3_cop2(DisasContext *ctx, uint32_t insn);
  * MXU2 and MXU3 are coprocessor 2: with Status.CU2 clear each of their
  * instructions takes a Coprocessor Unusable exception with CE=2. Linux
  * uses that trap to enable the unit for a task, and only then saves and
- * restores its registers.
+ * restores its registers. Without COP2 at all (Config1.C2 clear and
+ * cop2-absent) they take the same exception whatever Status.CU2 holds.
  */
 static inline bool check_mxu_cu2(DisasContext *ctx)
 {
+    if (unlikely(ctx->hflags & MIPS_HFLAG_COP2_ABSENT)) {
+        generate_exception_err(ctx, EXCP_CpU, 2);
+        return false;
+    }
     if (unlikely(!(ctx->hflags & MIPS_HFLAG_CU2))) {
         generate_exception_err(ctx, EXCP_CpU, 2);
         return false;
