@@ -31,6 +31,8 @@
 #define TRAN_DATEEN     (1 << 16)
 #define TRIG_START      1
 #define SR_END          (1 << 4)
+#define SR_RREQ         (1 << 2)
+#define GLB_THRESHOLD(n) ((n) << 7)
 
 #define MiB             (1024 * 1024)
 #define SPL_MAGIC       0x03040506
@@ -214,6 +216,68 @@ static void a1_sfdp(void)
     qtest_quit(qts);
 }
 
+/*
+ * A PIO read of more than two thresholds, drained a chunk at a time with
+ * the request cleared after each drain (the mainline driver's loop): the
+ * clear must not lose the next chunk's request.
+ */
+static void test_rreq_level(const char *machine, unsigned threshold)
+{
+    g_autofree char *img = NULL;
+    const unsigned total = 2 * threshold + 10;
+    g_autofree uint8_t *flash = g_malloc(MiB);
+    unsigned done = 0;
+    QTestState *qts;
+    int fd = g_file_open_tmp("ingenic-sfc-rreq-XXXXXX", &img, NULL);
+
+    g_assert_cmpint(fd, >=, 0);
+    for (unsigned i = 0; i < MiB / 4; i++) {
+        stl_le_p(flash + i * 4, 0x5a000000 + i);
+    }
+    stl_le_p(flash, SPL_MAGIC);
+    stl_le_p(flash + 12, 0x100);
+    g_assert_cmpint(write(fd, flash, MiB), ==, MiB);
+    close(fd);
+    qts = qtest_initf("-machine %s -drive if=none,format=raw,file=%s",
+                      machine, img);
+
+    qtest_writel(qts, SFC + SFC_SCR, 0x1f);
+    qtest_writel(qts, SFC + SFC_GLB, GLB_THRESHOLD(threshold));
+    qtest_writel(qts, SFC + SFC_TRAN_CONF0, 0x03 | TRAN_DATEEN);
+    qtest_writel(qts, SFC + SFC_TRAN_LEN, total * 4);
+    qtest_writel(qts, SFC + SFC_DEV_ADDR0, 0x100);
+    qtest_writel(qts, SFC + SFC_TRIG, TRIG_START);
+
+    while (done < total) {
+        unsigned n = MIN(total - done, threshold);
+
+        g_assert_cmphex(qtest_readl(qts, SFC + SFC_SR) & SR_RREQ, ==, SR_RREQ);
+        for (unsigned i = 0; i < n; i++) {
+            g_assert_cmphex(qtest_readl(qts, SFC + SFC_DR), ==,
+                            0x5a000000 + 0x40 + done + i);
+        }
+        done += n;
+        qtest_writel(qts, SFC + SFC_SCR, SR_RREQ);
+    }
+    g_assert_cmphex(qtest_readl(qts, SFC + SFC_SR) & SR_END, ==, SR_END);
+    g_assert_cmphex(qtest_readl(qts, SFC + SFC_SR) & SR_RREQ, ==, 0);
+
+    qtest_quit(qts);
+    unlink(img);
+}
+
+static void t31_rreq(void)
+{
+    test_rreq_level("ingenic-t31", 31);
+    test_rreq_level("ingenic-t31", 63);
+}
+
+static void a1_rreq(void)
+{
+    test_rreq_level("ingenic-a1", 31);
+    test_rreq_level("ingenic-a1", 63);
+}
+
 static void t31_id(void)
 {
     test_id("ingenic-t31");
@@ -238,6 +302,8 @@ int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
     qtest_add_func("ingenic/sfc-nor/t31/id", t31_id);
+    qtest_add_func("ingenic/sfc-nor/t31/rreq", t31_rreq);
+    qtest_add_func("ingenic/sfc-nor/a1/rreq", a1_rreq);
     qtest_add_func("ingenic/sfc-nor/t31/wrap", t31_wrap);
     qtest_add_func("ingenic/sfc-nor/t40/id", t40_id);
     qtest_add_func("ingenic/sfc-nor/t40/wrap", t40_wrap);

@@ -204,6 +204,31 @@ static uint32_t sfc_get_threshold(IngenicA1SfcState *s)
     return t ? t : 31;
 }
 
+/*
+ * RREQ and TREQ are levels (data in the FIFO at or above the threshold,
+ * room for a threshold of words), so clearing one while its condition
+ * still holds leaves it set. The refill done by the last DR read of a
+ * chunk is such a case: a driver that drains and then clears RREQ must
+ * see the next chunk's request. A short last chunk counts as at the
+ * threshold. The conditions are the T21 programming manual's SFC_SR
+ * RECE_REQ/TRAN_REQ definitions; the clear-versus-level behaviour is
+ * inferred from drivers that clear after draining working on silicon.
+ */
+static void ingenic_a1_sfc_relevel(IngenicA1SfcState *s, uint32_t cleared)
+{
+    uint32_t threshold = sfc_get_threshold(s);
+    uint32_t avail = s->fifo_len - s->fifo_pos;
+
+    if ((cleared & SR_RECE_REQ) && avail &&
+        (avail >= threshold || s->flash_pos + avail >= s->words_total)) {
+        s->sr |= SR_RECE_REQ;
+    }
+    if ((cleared & SR_TRAN_REQ) && (s->writing || s->nand_pio_out) &&
+        s->flash_pos < s->words_total && s->flash_pos % threshold == 0) {
+        s->sr |= SR_TRAN_REQ;
+    }
+}
+
 static void ingenic_a1_sfc_fill_fifo(IngenicA1SfcState *s)
 {
     uint32_t threshold = sfc_get_threshold(s);
@@ -1146,6 +1171,7 @@ static void ingenic_a1_sfc_write(void *opaque, hwaddr offset,
 
     case SFC_SCR:
         s->sr &= ~(uint32_t)value;
+        ingenic_a1_sfc_relevel(s, value);
         ingenic_a1_sfc_update_irq(s);
         break;
 
