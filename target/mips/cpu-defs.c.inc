@@ -394,12 +394,16 @@ const mips_def_t mips_defs[] =
         .CP1_fcr0 = (1 << FCR0_HAS2008) | (1 << FCR0_L) | (1 << FCR0_W) |
                     (1 << FCR0_PS) | (1 << FCR0_D) | (1 << FCR0_S),
         /*
-         * FCSR.MAC2008 is writable and makes COP1X MADD fused (T31X: MADD,
-         * MSUB, NMADD and NMSUB in S, D and PS). It resets to 0; see
-         * mips_cpu_reset_hold() for what user emulation does.
+         * FCSR resets to 0 and ABS2008, NAN2008 and MAC2008 (bits 18, 19
+         * and 20) are all writable, though the NaNs stay legacy (T31X, T21N
+         * and T32LQ measured). A 7.4 kernel probes the bits like any FPU: with
+         * NAN2008 stuck set it goes 2008-only and rejects legacy userspace.
+         * MAC2008 makes COP1X MADD fused (T31X: MADD, MSUB, NMADD and NMSUB
+         * in S, D and PS). User emulation starts all three set, as the
+         * vendor 3.10 kernel does (0x001c0000); see mips_cpu_reset_hold().
          */
-        .CP1_fcr31 = (1 << FCR31_ABS2008) | (1 << FCR31_NAN2008),
-        .CP1_fcr31_rw_bitmask = 0xFF93FFFF,
+        .CP1_fcr31 = 0,
+        .CP1_fcr31_rw_bitmask = 0xFF9FFFFF,
         .SEGBITS = 32,
         .PABITS = 32,
         /*

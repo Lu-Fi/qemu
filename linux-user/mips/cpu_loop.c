@@ -326,7 +326,8 @@ void init_main_thread(CPUState *cs, struct image_info *info)
     }
     if (((info->elf_flags & EF_MIPS_NAN2008) != 0) != mips_fpu_nan2008(env)) {
         if ((env->active_fpu.fcr31_rw_bitmask &
-              (1 << FCR31_NAN2008)) == 0) {
+              (1 << FCR31_NAN2008)) == 0 ||
+            (env->fpu_flags & MIPS_FPU_NAN_LEGACY)) {
             fprintf(stderr, "ELF binary's NaN mode not supported by CPU\n");
             exit(1);
         }

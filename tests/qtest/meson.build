@@ -216,7 +216,7 @@ qtests_mipsel = qtests_mips + \
     'ingenic-sysost-test', 'ingenic-dpu-test', 'ingenic-gpio-test',
     'ingenic-avpu-test', 'ingenic-avpu-slices-test', 'ingenic-avpu-hevc-slices-test', 'ingenic-radix-test', 'ingenic-avpu-h264-test', 'ingenic-avpu-hevc-test', 'ingenic-enc-tap-test', 'ingenic-hera-stats-test', 'ingenic-hera-qpg-test', 'ingenic-hera-intra-test', 'ingenic-hera-p-test', 'ingenic-hera-p-noise-test', 'ingenic-hera-bsfull-test', 'ingenic-hera-odma-test', 'ingenic-frame-tap-test',
     'ingenic-migrate-test', 'ingenic-wifi-migrate-test', 'ingenic-rtl-efuse-test',
-    'ingenic-aes-test', 'ingenic-des-test', 'ingenic-rdhwr-test',
+    'ingenic-aes-test', 'ingenic-des-test', 'ingenic-rdhwr-test', 'ingenic-fcsr-test',
     'ingenic-mxu2-test', 'ingenic-mxu3-test',
     'ingenic-pdma-test',
     'ingenic-aw87559-test',

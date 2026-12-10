@@ -343,13 +343,14 @@ static void mips_cpu_reset_hold(Object *obj, ResetType type)
      */
     env->CP0_HWREna |= 0x0000000F;
     /*
-     * Silicon resets FCSR.MAC2008 to 0 and the kernel owns it: a 7.4 kernel
-     * leaves it clear, the vendor 3.10 one sets it for every process.
-     * System emulation starts clear and lets the guest decide; user
-     * emulation stands in for the vendor kernel.
+     * Silicon resets FCSR to 0 and the kernel owns ABS2008, NAN2008 and
+     * MAC2008: a 7.4 kernel leaves them as it finds them, the vendor 3.10
+     * one starts every process with all three set. System emulation starts
+     * clear; user emulation stands in for the vendor kernel.
      */
     if (env->fpu_flags & MIPS_FPU_FUSED_MADD) {
-        env->active_fpu.fcr31 |= 1 << FCR31_MAC2008;
+        env->active_fpu.fcr31 |= (1 << FCR31_ABS2008) | (1 << FCR31_NAN2008) |
+                                 (1 << FCR31_MAC2008);
     }
     if (env->insn_flags & INSN_OCTEON) {
         env->CP0_HWREna |= 0x40000000u;
