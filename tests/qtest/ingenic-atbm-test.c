@@ -453,6 +453,55 @@ static void test_6162s(void)
 }
 
 /*
+ * The BLE host's HCI commands travel in one WSM request the driver sends
+ * without waiting for a confirm; the controller answers each with a command
+ * complete in message 0x904, and nothing else: a confirm of the request id
+ * would find no command pending in the driver (Wyze Bulb Cam, every 10 s)
+ */
+static void test_6062s_ble(void)
+{
+    QTestState *qts = qtest_init("-machine ingenic-t41 -device atbm6062s,"
+                                 "bus=msc0,mac=02:00:00:60:62:01");
+    static const uint8_t reset[] = { 1, 0x03, 0x0c, 0 };
+    static const uint8_t addr[] = { 1, 0x09, 0x10, 0 };
+    static const uint8_t bogus[] = { 1, 0x55, 0x55, 0 };
+    uint8_t fw[4] = { 1, 2, 3, 4 };
+    Msg m;
+
+    tx_hdr = 32;
+    sdio_enumerate(qts);
+    hif_write(qts, HIF_CONFIG, CONFIG_CPU_RESET);
+    hif_write(qts, HIF_SRAM_BASE, 0x00010000);
+    sd_io_extended(qts, true, HIF_SRAM_DPORT, fw, sizeof(fw));
+    hif_write(qts, HIF_CONFIG, CONFIG_IRQ);
+    qtest_clock_step(qts, 500 * 1000000LL);
+    g_assert_true(msg_pop(qts, &m));
+    g_assert_cmphex(m.id, ==, WSM_STARTUP);
+
+    msg_push(qts, 0x09c0, reset, sizeof(reset));
+    g_assert_true(msg_pop(qts, &m));
+    g_assert_cmphex(m.id, ==, 0x0904);
+    g_assert_cmpuint(m.len, ==, 6);
+    g_assert_cmpmem(m.body, 6, ((uint8_t[]){ 0x0e, 4, 1, 3, 0x0c, 0 }), 6);
+    g_assert_false(msg_pop(qts, &m));
+
+    msg_push(qts, 0x09c0, addr, sizeof(addr));
+    g_assert_true(msg_pop(qts, &m));
+    g_assert_cmphex(m.id, ==, 0x0904);
+    g_assert_cmpuint(m.len, ==, 12);
+    g_assert_cmpmem(m.body + 6, 6,
+                    ((uint8_t[]){ 0x01, 0x62, 0x60, 0x00, 0x00, 0x02 }), 6);
+    g_assert_false(msg_pop(qts, &m));
+
+    msg_push(qts, 0x09c0, bogus, sizeof(bogus));
+    g_assert_true(msg_pop(qts, &m));
+    g_assert_cmphex(m.body[5], ==, 1);
+    g_assert_false(msg_pop(qts, &m));
+    tx_hdr = 8;
+    qtest_quit(qts);
+}
+
+/*
  * The firmware joins, takes a lease from the network behind the access
  * point, and only then tells the host, with the lease in the event
  */
@@ -1073,6 +1122,9 @@ int main(int argc, char **argv)
     }
     if (qtest_has_device("atbm6162s")) {
         qtest_add_func("atbm/6162s/efuse", test_6162s);
+    }
+    if (qtest_has_device("atbm6062s")) {
+        qtest_add_func("atbm/6062s/ble", test_6062s_ble);
     }
     qtest_add_data_func("atbm/6041/ids", "atbm6041", test_ids);
     qtest_add_data_func("atbm/6041/join", "atbm6041", test_join);
