@@ -92,6 +92,7 @@ struct IngenicRiscvCoreClass {
     uint32_t mcountinhibit;
     bool tnpu_pro;              /* one of the T32Pro's TNPU's two cores */
     bool tnna;                  /* drives its own TNNA (the T32's, T33's) */
+    bool tells_wfi;             /* the SoC reads it asleep from its wfi */
 };
 
 #define RV_MEMS     2           /* DDR and the SRAM */
@@ -554,7 +555,8 @@ static void ingenic_riscv_core_init(MachineState *machine)
                              &error_abort);
     object_property_set_bool(cpu, "start-powered-off", true, &error_abort);
     s->cpu.env.mhartid = s->core;
-    if (INGENIC_RISCV_CORE_GET_CLASS(s)->tnpu_pro) {
+    if (INGENIC_RISCV_CORE_GET_CLASS(s)->tnpu_pro ||
+        INGENIC_RISCV_CORE_GET_CLASS(s)->tells_wfi) {
         s->cpu.wfi_notify = core_wfi;
     }
     s->cpu.exec_exit_notify = core_exec_exit;
@@ -644,6 +646,7 @@ static void ingenic_t23_riscv_class_init(ObjectClass *oc, const void *data)
     MACHINE_CLASS(oc)->desc = "Ingenic T23 RISC-V co-processor, linked to an "
                               "ingenic-t23";
     rc->cpu_type = TYPE_RISCV_CPU_INGENIC_T23;
+    rc->tells_wfi = true;
     rc->mstatus = MSTATUS_MPIE;
     rc->mcountinhibit = 0xfffffff8;
 }

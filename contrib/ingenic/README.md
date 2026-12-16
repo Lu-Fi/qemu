@@ -1923,7 +1923,9 @@ T8161's ambient light sensor on i2c2 at 0x53 (`ltr308als`: `lux` or raw
 never starts the ALS, so give `active=on` or it reads 0).
 
 The cores run in machine mode and start at +0x80 from where the SoC boots
-them. They are three designs, told apart by the CSRs read on cameras:
+them (the T23's drops the low byte of the address it is given: a T23N
+started at 0x01560080 when given that, and at 0x03ece080 for a vendor
+image's 0x03ece000). They are three designs, told apart by the CSRs read on cameras:
 
 | Core | SoCs | ISA | mvendorid, marchid, mimpid |
 |---|---|---|---|
@@ -1947,7 +1949,12 @@ only, at a 256-byte aligned mtvec; the little core's misa reads 0x40000100
   gated, the core stops and its registers read 0. As on zero-riscy, wfi
   does not wake while interrupts are off (mstatus.MIE clear).
 - The T23's boots in DDR, where its SPL copies it (0x12220004 says where),
-  and sets its own vectors. Linux's stop is its software interrupt. Its
+  and sets its own vectors. Linux's stop is its software interrupt. The
+  core's word in 0x0c is the host's interrupt 4, as the T32's. CCSR
+  (0x00) keeps bits 0 and 5, reads bit 4 while the core runs and bit 3
+  while it sleeps in wfi (a T23N reads 0x39 after writing 0x23, asleep);
+  bit 2 (bus idle) stayed clear on a T23N, asleep or not, and so does the
+  model's. Its
   block's clock is the CPM's CLKGR0 bit 26, as the T31's: gated, every
   word of the block reads 1 and drops writes (a T23N reads 1 at
   0x12220004, the one word measured), and the model leaves the core

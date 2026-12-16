@@ -1967,12 +1967,13 @@ static void ingenic_t31_realize(DeviceState *dev, Error **errp)
 
     /*
      * The RISC-V core: the T31's and T32's SRAM and control pages, the
-     * T23's one control page over the VPU stub's. The T32's core counts at
-     * its clock and interrupts the host on INTC source 4. The T21 has no
-     * core: its clock gates an empty window where the T31's SRAM is, and
-     * a second System OST, repeating over 64 KiB, stands where the T31's
-     * control pages are. The T31's first control page is that OST, over
-     * 4 KiB, counting L2CLK through the core's gate; it is the core's timer.
+     * T23's one control page over the VPU stub's. The T23's and T32's
+     * cores interrupt the host on INTC source 4; the T32's counts at its
+     * clock. The T21 has no core: its clock gates an empty window where
+     * the T31's SRAM is, and a second System OST, repeating over 64 KiB,
+     * stands where the T31's control pages are. The T31's first control
+     * page is that OST, over 4 KiB, counting L2CLK through the core's gate;
+     * it is the core's timer.
      */
     {
         uint32_t fam_id = extract32(s->harb0_cpuid, 12, 16);
@@ -2023,7 +2024,7 @@ static void ingenic_t31_realize(DeviceState *dev, Error **errp)
             sysbus_connect_irq(SYS_BUS_DEVICE(&s->sysost1), 0,
                 qdev_get_gpio_in_named(DEVICE(&s->riscv), "timer", 0));
         }
-        if (t32) {
+        if (t32 || fam_id == 0x0023) {
             sysbus_connect_irq(SYS_BUS_DEVICE(&s->riscv), 0,
                                qdev_get_gpio_in(DEVICE(&s->intc), 4));
         }

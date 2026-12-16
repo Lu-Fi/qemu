@@ -62,6 +62,8 @@ struct IngenicRiscvState {
     uint64_t soc_irqs;      /* T32: the SoC's interrupt lines */
     qemu_irq host_irq;      /* T41, A1: the core's mailbox to the host */
     bool hold;              /* T41: the CCU's CFCR bit 31 */
+    bool asleep;            /* T23: the core is in wfi */
+    uint32_t wakes;         /* IRQ and RUN messages sent, for its wfi */
     QEMUTimer *cmp_timer;   /* T41: the count reaching the compare */
     uint32_t result_addr;   /* DDR address of the results Linux reads */
     uint32_t frame_rate;

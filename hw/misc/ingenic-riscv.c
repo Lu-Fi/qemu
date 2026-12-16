@@ -38,9 +38,13 @@
  *
  * The T23's core ("model" t23) has one block, at 0x12220000, and runs
  * from DDR: the SPL sets bit 31 of 0xf0 to hold it, writes where it boots
- * to 0x04 (its vectors, reset at +0x80), copies it there and clears the
- * bit. Linux sets bit 0 of the mailbox (0x08), which is the core's software
- * interrupt until the core clears it, and waits for the core's 1 in 0x0c.
+ * to 0x04 (its vectors, reset at +0x80 of 0x04 with its low byte dropped),
+ * copies it there and clears the bit. Linux
+ * sets bit 0 of the mailbox (0x08), which is the core's software interrupt
+ * until the core clears it, and waits for the core's 1 in 0x0c, the host's
+ * interrupt 4. CCSR (0x00) keeps bits 0 and 5 and reads bit 4 while the
+ * core runs and bit 3 while it sleeps in wfi, as a T23N reads 0x39 asleep
+ * after 0x23 was written.
  * 0x10 and 0x14 count at 700 MHz, 64 bits (the firmware's delays count
  * 700000 a millisecond). The CPM's CLKGR0 bit 26 gates the block: a T23N
  * reads 1 at 0x04 with it set, whatever was written there. The model reads
@@ -157,6 +161,8 @@
 #define RV32_CCSR       0x0000
 #define RV32_CCSR_IDLE  BIT(2)
 #define RV32_CCSR_RUN   BIT(4)
+#define RV23_CCSR_SLEEP BIT(3)
+#define RV23_CCSR_KEPT  (BIT(0) | BIT(5))
 #define RV32_MASK_LO    0x0020
 #define RV32_MASK_HI    0x0024
 #define RV32_PEND_LO    0x0028
@@ -256,6 +262,13 @@ static void link_send(IngenicRiscvState *s, uint32_t type, uint32_t addr,
                      "it must be a UNIX socket");
         return;
     }
+    if (type == IRL_IRQ || type == IRL_RUN) {
+        /* a WFI the core sent before this one arrives is stale */
+        s->wakes++;
+        if (data) {
+            s->asleep = false;
+        }
+    }
     qemu_chr_fe_write_all(&s->link, (const uint8_t *)&m, sizeof(m));
 }
 
@@ -321,6 +334,7 @@ static void riscv_update_irqs(IngenicRiscvState *s)
             level |= BIT(RV32_IRQ_EXT);
         }
     } else if (s->t23) {
+        qemu_set_irq(s->host_irq, REG(s, RV41_TO_HOST) != 0);
         level = REG(s, RV23_MBOX) & 1 ? BIT(RV23_IRQ_MBOX) : 0;
     } else {
         if (s->mbox_pending && (en & BIT(1))) {
@@ -357,7 +371,11 @@ static uint32_t riscv_boot(IngenicRiscvState *s)
     if (s->t41) {
         return REG(s, RV23_BOOT) - 0x80;
     }
-    return s->t23 || s->t32 ? REG(s, RV23_BOOT) : REG(s, RV_BOOT);
+    if (s->t23) {
+        /* the address's low byte does not count, as on zero-riscy */
+        return REG(s, RV23_BOOT) & ~0xffu;
+    }
+    return s->t32 ? REG(s, RV23_BOOT) : REG(s, RV_BOOT);
 }
 
 static void riscv_run(IngenicRiscvState *s, bool run)
@@ -366,6 +384,7 @@ static void riscv_run(IngenicRiscvState *s, bool run)
         return;
     }
     s->running = run;
+    s->asleep = false;
     if (riscv_linked(s)) {
         link_send(s, IRL_RUN, riscv_boot(s), 0, run, -1);
     } else if (s->t23 || s->t32 || s->t41) {
@@ -513,6 +532,10 @@ static MemTxResult riscv_ctrl_read(void *opaque, hwaddr offset,
     } else if (s->t41 && offset == RV41_CTRL) {
         *data = REG(s, RV41_CTRL) | RV41_CTRL_IDLE |
                 (s->hold ? RV41_CTRL_STOP : 0);
+    } else if (s->t23 && offset == RV32_CCSR) {
+        *data = (REG(s, RV32_CCSR) & RV23_CCSR_KEPT) |
+                (s->running ? RV32_CCSR_RUN : 0) |
+                (s->asleep ? RV23_CCSR_SLEEP : 0);
     } else if (s->t32 && offset == RV32_CCSR) {
         *data = REG(s, RV32_CCSR) |
                 (s->running ? RV32_CCSR_RUN : RV32_CCSR_IDLE);
@@ -716,6 +739,11 @@ static void link_read(void *opaque, const uint8_t *buf, int size)
             link_access(s, &s->rx);
         }
         break;
+    case IRL_WFI:
+        if (s->t23 && le32_to_cpu(s->rx.data) == s->wakes && s->running) {
+            s->asleep = true;
+        }
+        break;
     default:
         error_report("ingenic-riscv: unexpected message %u from the core",
                      le32_to_cpu(s->rx.type));
@@ -729,6 +757,8 @@ static void link_event(void *opaque, QEMUChrEvent event)
 
     if (event == CHR_EVENT_CLOSED) {
         s->hello = false;
+        s->asleep = false;
+        s->wakes = 0;
         s->rx_len = 0;
     }
 }
@@ -752,6 +782,7 @@ static void riscv_reset_hold(Object *obj, ResetType type)
     memset(s->regs, 0, sizeof(s->regs));
     s->frames = 0;
     s->mbox_pending = false;
+    s->asleep = false;
     s->count_start = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     s->count_held = 0;
     if (s->t23) {
