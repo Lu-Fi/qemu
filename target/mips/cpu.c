@@ -866,7 +866,8 @@ static TCGTBCPUState mips_get_tb_cpu_state(CPUState *cs)
 #else
                    | (env->watch_fetch ? TB_CS_MIPS_IWATCH : 0)
 #endif
-                   ,
+                   | (mips_fpu_nan2008(env) ? TB_CS_MIPS_NAN2008 : 0)
+                   | (mips_fpu_abs2008(env) ? TB_CS_MIPS_ABS2008 : 0),
     };
 }
 

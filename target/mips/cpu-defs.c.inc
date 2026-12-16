@@ -387,20 +387,24 @@ const mips_def_t mips_defs[] =
         /* CU2 is writable: Linux enables MXU2 lazily from the CpU trap */
         .CP0_Status_rw_bitmask = 0x7678FF1F,
         /*
-         * The cores report FIR 0x00b70000, Has2008 and FCSR.NAN2008/ABS2008
-         * set, while their NaNs are legacy. Without F64 they run COP1X and
-         * paired single on FR=0 register pairs.
+         * FIR reads 0x00b70000 (Has2008). Without F64 the cores run COP1X
+         * and paired single on FR=0 register pairs.
          */
         .CP1_fcr0 = (1 << FCR0_HAS2008) | (1 << FCR0_L) | (1 << FCR0_W) |
                     (1 << FCR0_PS) | (1 << FCR0_D) | (1 << FCR0_S),
         /*
          * FCSR resets to 0 and ABS2008, NAN2008 and MAC2008 (bits 18, 19
-         * and 20) are all writable, though the NaNs stay legacy (T31X, T21N
-         * and T32LQ measured). A 7.4 kernel probes the bits like any FPU: with
-         * NAN2008 stuck set it goes 2008-only and rejects legacy userspace.
-         * MAC2008 makes COP1X MADD fused (T31X: MADD, MSUB, NMADD and NMSUB
-         * in S, D and PS). User emulation starts all three set, as the
-         * vendor 3.10 kernel does (0x001c0000); see mips_cpu_reset_hold().
+         * and 20) are writable mode bits that change results (T21N measured,
+         * T31X FIR identical; T32LQ for the writability). NAN2008: the NaN
+         * results are 0x7fc00000, an sNaN operand gives that default NaN
+         * with Invalid, and float to integer conversions of a negative
+         * overflow give 0x80000000 and of a NaN 0. ABS2008: ABS.fmt and
+         * NEG.fmt flip the sign bit and raise nothing. MAC2008: COP1X MADD
+         * is fused (MADD, MSUB, NMADD and NMSUB in S, D and PS). The bits
+         * are independent. A 7.4 kernel probes them like any FPU. User
+         * emulation starts all three set, as the vendor 3.10 kernel does
+         * for every process whatever its ELF flags (0x001c0000); see
+         * mips_cpu_reset_hold().
          */
         .CP1_fcr31 = 0,
         .CP1_fcr31_rw_bitmask = 0xFF9FFFFF,
@@ -411,8 +415,8 @@ const mips_def_t mips_defs[] =
          * specific notes); the T31 and T21 reserve the MXU1 instructions.
          */
         .insn_flags = CPU_MIPS32R2 | ASE_MXU2,
-        .fpu_flags = MIPS_FPU_NAN_LEGACY | MIPS_FPU_QNAN_PROP |
-                     MIPS_FPU_ABS_ARITH | MIPS_FPU_ABS_QNAN |
+        .fpu_flags = MIPS_FPU_QNAN_PROP | MIPS_FPU_ABS_ARITH |
+                     MIPS_FPU_XB_2008 | MIPS_FPU_ABS_QNAN |
                      MIPS_FPU_CVT_L_FR0 | MIPS_FPU_CVTSD_INF |
                      MIPS_FPU_PS_FR0 | MIPS_FPU_CVT_PX_MOV |
                      MIPS_FPU_FTZ_IN | MIPS_FPU_ALNV_ZERO |

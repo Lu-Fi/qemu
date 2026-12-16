@@ -48,6 +48,14 @@ tests += {
   }
 }
 
+tests += {
+  'test_xburst_fcsrmodes.c': {
+    'test_name': 'test_xburst1_fcsrmodes',
+    'cflags': ['-EL', '-mabi=32', '-march=mips32r2', '-mfp32'],
+    'qemu_args': ['-cpu', 'XBurstR2'],
+  }
+}
+
 # COP1X multiply-add is fused on XBurst1 only
 tests += {
   'test_xburst_madd.c': {

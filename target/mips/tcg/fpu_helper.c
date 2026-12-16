@@ -36,6 +36,30 @@
 #define FP_TO_INT32_OVERFLOW 0x7fffffff
 #define FP_TO_INT64_OVERFLOW 0x7fffffffffffffffULL
 
+/*
+ * An invalid or overflowing float to integer conversion gives the largest
+ * integer. With MIPS_FPU_XB_2008 and FCSR.NAN2008 it gives what the
+ * softfloat conversion picked (the smallest for a negative overflow), and 0
+ * for a NaN.
+ */
+static inline uint32_t fp_to_int32_ovf(CPUMIPSState *env, uint32_t res,
+                                       bool nan)
+{
+    if (!(env->fpu_flags & MIPS_FPU_XB_2008) || !mips_fpu_nan2008(env)) {
+        return FP_TO_INT32_OVERFLOW;
+    }
+    return nan ? 0 : res;
+}
+
+static inline uint64_t fp_to_int64_ovf(CPUMIPSState *env, uint64_t res,
+                                       bool nan)
+{
+    if (!(env->fpu_flags & MIPS_FPU_XB_2008) || !mips_fpu_nan2008(env)) {
+        return FP_TO_INT64_OVERFLOW;
+    }
+    return nan ? 0 : res;
+}
+
 target_ulong HELPER(cfc1)(CPUMIPSState *env, uint32_t reg)
 {
     target_ulong arg1 = 0;
@@ -299,7 +323,7 @@ uint64_t HELPER(float_cvt_l_d)(CPUMIPSState *env, uint64_t fdt0)
     dt2 = float64_to_int64(fdt0, &env->active_fpu.fp_status);
     if (get_float_exception_flags(&env->active_fpu.fp_status)
         & (float_flag_invalid | float_flag_overflow)) {
-        dt2 = FP_TO_INT64_OVERFLOW;
+        dt2 = fp_to_int64_ovf(env, dt2, float64_is_any_nan(fdt0));
     }
     update_fcr31(env, GETPC());
     return dt2;
@@ -312,7 +336,7 @@ uint64_t HELPER(float_cvt_l_s)(CPUMIPSState *env, uint32_t fst0)
     dt2 = float32_to_int64(fst0, &env->active_fpu.fp_status);
     if (get_float_exception_flags(&env->active_fpu.fp_status)
         & (float_flag_invalid | float_flag_overflow)) {
-        dt2 = FP_TO_INT64_OVERFLOW;
+        dt2 = fp_to_int64_ovf(env, dt2, float32_is_any_nan(fst0));
     }
     update_fcr31(env, GETPC());
     return dt2;
@@ -338,14 +362,15 @@ uint64_t HELPER(float_cvtpw_ps)(CPUMIPSState *env, uint64_t fdt0)
     wt2 = float32_to_int32(fdt0 & 0XFFFFFFFF, &env->active_fpu.fp_status);
     excp = get_float_exception_flags(&env->active_fpu.fp_status);
     if (excp & (float_flag_overflow | float_flag_invalid)) {
-        wt2 = FP_TO_INT32_OVERFLOW;
+        wt2 = fp_to_int32_ovf(env, wt2,
+                              float32_is_any_nan(fdt0 & 0XFFFFFFFF));
     }
 
     set_float_exception_flags(0, &env->active_fpu.fp_status);
     wth2 = float32_to_int32(fdt0 >> 32, &env->active_fpu.fp_status);
     excph = get_float_exception_flags(&env->active_fpu.fp_status);
     if (excph & (float_flag_overflow | float_flag_invalid)) {
-        wth2 = FP_TO_INT32_OVERFLOW;
+        wth2 = fp_to_int32_ovf(env, wth2, float32_is_any_nan(fdt0 >> 32));
     }
 
     set_float_exception_flags(excp | excph, &env->active_fpu.fp_status);
@@ -411,7 +436,7 @@ uint32_t HELPER(float_cvt_w_s)(CPUMIPSState *env, uint32_t fst0)
     wt2 = float32_to_int32(fst0, &env->active_fpu.fp_status);
     if (get_float_exception_flags(&env->active_fpu.fp_status)
         & (float_flag_invalid | float_flag_overflow)) {
-        wt2 = FP_TO_INT32_OVERFLOW;
+        wt2 = fp_to_int32_ovf(env, wt2, float32_is_any_nan(fst0));
     }
     update_fcr31(env, GETPC());
     return wt2;
@@ -424,7 +449,7 @@ uint32_t HELPER(float_cvt_w_d)(CPUMIPSState *env, uint64_t fdt0)
     wt2 = float64_to_int32(fdt0, &env->active_fpu.fp_status);
     if (get_float_exception_flags(&env->active_fpu.fp_status)
         & (float_flag_invalid | float_flag_overflow)) {
-        wt2 = FP_TO_INT32_OVERFLOW;
+        wt2 = fp_to_int32_ovf(env, wt2, float64_is_any_nan(fdt0));
     }
     update_fcr31(env, GETPC());
     return wt2;
@@ -440,7 +465,7 @@ uint64_t HELPER(float_round_l_d)(CPUMIPSState *env, uint64_t fdt0)
     restore_rounding_mode(env);
     if (get_float_exception_flags(&env->active_fpu.fp_status)
         & (float_flag_invalid | float_flag_overflow)) {
-        dt2 = FP_TO_INT64_OVERFLOW;
+        dt2 = fp_to_int64_ovf(env, dt2, float64_is_any_nan(fdt0));
     }
     update_fcr31(env, GETPC());
     return dt2;
@@ -456,7 +481,7 @@ uint64_t HELPER(float_round_l_s)(CPUMIPSState *env, uint32_t fst0)
     restore_rounding_mode(env);
     if (get_float_exception_flags(&env->active_fpu.fp_status)
         & (float_flag_invalid | float_flag_overflow)) {
-        dt2 = FP_TO_INT64_OVERFLOW;
+        dt2 = fp_to_int64_ovf(env, dt2, float32_is_any_nan(fst0));
     }
     update_fcr31(env, GETPC());
     return dt2;
@@ -472,7 +497,7 @@ uint32_t HELPER(float_round_w_d)(CPUMIPSState *env, uint64_t fdt0)
     restore_rounding_mode(env);
     if (get_float_exception_flags(&env->active_fpu.fp_status)
         & (float_flag_invalid | float_flag_overflow)) {
-        wt2 = FP_TO_INT32_OVERFLOW;
+        wt2 = fp_to_int32_ovf(env, wt2, float64_is_any_nan(fdt0));
     }
     update_fcr31(env, GETPC());
     return wt2;
@@ -488,7 +513,7 @@ uint32_t HELPER(float_round_w_s)(CPUMIPSState *env, uint32_t fst0)
     restore_rounding_mode(env);
     if (get_float_exception_flags(&env->active_fpu.fp_status)
         & (float_flag_invalid | float_flag_overflow)) {
-        wt2 = FP_TO_INT32_OVERFLOW;
+        wt2 = fp_to_int32_ovf(env, wt2, float32_is_any_nan(fst0));
     }
     update_fcr31(env, GETPC());
     return wt2;
@@ -502,7 +527,7 @@ uint64_t HELPER(float_trunc_l_d)(CPUMIPSState *env, uint64_t fdt0)
                                          &env->active_fpu.fp_status);
     if (get_float_exception_flags(&env->active_fpu.fp_status)
         & (float_flag_invalid | float_flag_overflow)) {
-        dt2 = FP_TO_INT64_OVERFLOW;
+        dt2 = fp_to_int64_ovf(env, dt2, float64_is_any_nan(fdt0));
     }
     update_fcr31(env, GETPC());
     return dt2;
@@ -515,7 +540,7 @@ uint64_t HELPER(float_trunc_l_s)(CPUMIPSState *env, uint32_t fst0)
     dt2 = float32_to_int64_round_to_zero(fst0, &env->active_fpu.fp_status);
     if (get_float_exception_flags(&env->active_fpu.fp_status)
         & (float_flag_invalid | float_flag_overflow)) {
-        dt2 = FP_TO_INT64_OVERFLOW;
+        dt2 = fp_to_int64_ovf(env, dt2, float32_is_any_nan(fst0));
     }
     update_fcr31(env, GETPC());
     return dt2;
@@ -528,7 +553,7 @@ uint32_t HELPER(float_trunc_w_d)(CPUMIPSState *env, uint64_t fdt0)
     wt2 = float64_to_int32_round_to_zero(fdt0, &env->active_fpu.fp_status);
     if (get_float_exception_flags(&env->active_fpu.fp_status)
         & (float_flag_invalid | float_flag_overflow)) {
-        wt2 = FP_TO_INT32_OVERFLOW;
+        wt2 = fp_to_int32_ovf(env, wt2, float64_is_any_nan(fdt0));
     }
     update_fcr31(env, GETPC());
     return wt2;
@@ -541,7 +566,7 @@ uint32_t HELPER(float_trunc_w_s)(CPUMIPSState *env, uint32_t fst0)
     wt2 = float32_to_int32_round_to_zero(fst0, &env->active_fpu.fp_status);
     if (get_float_exception_flags(&env->active_fpu.fp_status)
         & (float_flag_invalid | float_flag_overflow)) {
-        wt2 = FP_TO_INT32_OVERFLOW;
+        wt2 = fp_to_int32_ovf(env, wt2, float32_is_any_nan(fst0));
     }
     update_fcr31(env, GETPC());
     return wt2;
@@ -556,7 +581,7 @@ uint64_t HELPER(float_ceil_l_d)(CPUMIPSState *env, uint64_t fdt0)
     restore_rounding_mode(env);
     if (get_float_exception_flags(&env->active_fpu.fp_status)
         & (float_flag_invalid | float_flag_overflow)) {
-        dt2 = FP_TO_INT64_OVERFLOW;
+        dt2 = fp_to_int64_ovf(env, dt2, float64_is_any_nan(fdt0));
     }
     update_fcr31(env, GETPC());
     return dt2;
@@ -571,7 +596,7 @@ uint64_t HELPER(float_ceil_l_s)(CPUMIPSState *env, uint32_t fst0)
     restore_rounding_mode(env);
     if (get_float_exception_flags(&env->active_fpu.fp_status)
         & (float_flag_invalid | float_flag_overflow)) {
-        dt2 = FP_TO_INT64_OVERFLOW;
+        dt2 = fp_to_int64_ovf(env, dt2, float32_is_any_nan(fst0));
     }
     update_fcr31(env, GETPC());
     return dt2;
@@ -586,7 +611,7 @@ uint32_t HELPER(float_ceil_w_d)(CPUMIPSState *env, uint64_t fdt0)
     restore_rounding_mode(env);
     if (get_float_exception_flags(&env->active_fpu.fp_status)
         & (float_flag_invalid | float_flag_overflow)) {
-        wt2 = FP_TO_INT32_OVERFLOW;
+        wt2 = fp_to_int32_ovf(env, wt2, float64_is_any_nan(fdt0));
     }
     update_fcr31(env, GETPC());
     return wt2;
@@ -601,7 +626,7 @@ uint32_t HELPER(float_ceil_w_s)(CPUMIPSState *env, uint32_t fst0)
     restore_rounding_mode(env);
     if (get_float_exception_flags(&env->active_fpu.fp_status)
         & (float_flag_invalid | float_flag_overflow)) {
-        wt2 = FP_TO_INT32_OVERFLOW;
+        wt2 = fp_to_int32_ovf(env, wt2, float32_is_any_nan(fst0));
     }
     update_fcr31(env, GETPC());
     return wt2;
@@ -616,7 +641,7 @@ uint64_t HELPER(float_floor_l_d)(CPUMIPSState *env, uint64_t fdt0)
     restore_rounding_mode(env);
     if (get_float_exception_flags(&env->active_fpu.fp_status)
         & (float_flag_invalid | float_flag_overflow)) {
-        dt2 = FP_TO_INT64_OVERFLOW;
+        dt2 = fp_to_int64_ovf(env, dt2, float64_is_any_nan(fdt0));
     }
     update_fcr31(env, GETPC());
     return dt2;
@@ -631,7 +656,7 @@ uint64_t HELPER(float_floor_l_s)(CPUMIPSState *env, uint32_t fst0)
     restore_rounding_mode(env);
     if (get_float_exception_flags(&env->active_fpu.fp_status)
         & (float_flag_invalid | float_flag_overflow)) {
-        dt2 = FP_TO_INT64_OVERFLOW;
+        dt2 = fp_to_int64_ovf(env, dt2, float32_is_any_nan(fst0));
     }
     update_fcr31(env, GETPC());
     return dt2;
@@ -646,7 +671,7 @@ uint32_t HELPER(float_floor_w_d)(CPUMIPSState *env, uint64_t fdt0)
     restore_rounding_mode(env);
     if (get_float_exception_flags(&env->active_fpu.fp_status)
         & (float_flag_invalid | float_flag_overflow)) {
-        wt2 = FP_TO_INT32_OVERFLOW;
+        wt2 = fp_to_int32_ovf(env, wt2, float64_is_any_nan(fdt0));
     }
     update_fcr31(env, GETPC());
     return wt2;
@@ -661,7 +686,7 @@ uint32_t HELPER(float_floor_w_s)(CPUMIPSState *env, uint32_t fst0)
     restore_rounding_mode(env);
     if (get_float_exception_flags(&env->active_fpu.fp_status)
         & (float_flag_invalid | float_flag_overflow)) {
-        wt2 = FP_TO_INT32_OVERFLOW;
+        wt2 = fp_to_int32_ovf(env, wt2, float32_is_any_nan(fst0));
     }
     update_fcr31(env, GETPC());
     return wt2;
@@ -1138,7 +1163,7 @@ uint64_t HELPER(float_chs_arith_ps)(CPUMIPSState *env, uint64_t fdt0)
 /* NMADD/NMSUB negate their result the way NEG.fmt does */
 static float32 nm_chs_s(CPUMIPSState *env, float32 a)
 {
-    if (fpu_legacy(env, MIPS_FPU_ABS_ARITH)) {
+    if ((env->fpu_flags & MIPS_FPU_ABS_ARITH) && !mips_fpu_abs2008(env)) {
         return abs_chs_arith_s(env, a, false);
     }
     return float32_chs(a);
@@ -1146,7 +1171,7 @@ static float32 nm_chs_s(CPUMIPSState *env, float32 a)
 
 static float64 nm_chs_d(CPUMIPSState *env, float64 a)
 {
-    if (fpu_legacy(env, MIPS_FPU_ABS_ARITH)) {
+    if ((env->fpu_flags & MIPS_FPU_ABS_ARITH) && !mips_fpu_abs2008(env)) {
         return abs_chs_arith_d(env, a, false);
     }
     return float64_chs(a);

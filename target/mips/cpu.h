@@ -112,7 +112,7 @@ struct CPUMIPSFPUContext {
 #define MIPS_FPU_MOV_CAUSE   (1 << 3) /* legacy: FPR moves update FCSR */
 #define MIPS_FPU_RSQRT_CAUSE (1 << 4) /* legacy: RSQRT Cause from 1/x only */
 #define MIPS_FPU_CVT_L_FR0   (1 << 5) /* 64-bit integer conversions with FR=0 */
-#define MIPS_FPU_NAN_LEGACY  (1 << 6) /* legacy, whatever NAN2008/ABS2008 say */
+#define MIPS_FPU_XB_2008     (1 << 6) /* NAN2008: 2008 sNaN, cvt */
 #define MIPS_FPU_ABS_QNAN    (1 << 7) /* legacy: ABS/NEG signal on quiet NaNs */
 #define MIPS_FPU_CVTSD_INF   (1 << 8) /* legacy: CVT.S.D can make a NaN Inf */
 #define MIPS_FPU_PS_FR0      (1 << 9) /* COP1X and PS without F64, FR=0 */
@@ -1306,6 +1306,8 @@ typedef struct CPUArchState {
 #define TB_CS_MIPS_PMU      1   /* some counter counts the instructions run */
 #define TB_CS_MIPS_IWATCH   2   /* some watch pair watches fetches */
 #define TB_CS_MIPS_FIXADE   4   /* user mode: fix up unaligned */
+#define TB_CS_MIPS_NAN2008  8   /* FCSR.NAN2008 is set */
+#define TB_CS_MIPS_ABS2008  16  /* FCSR.ABS2008 is set */
 
 /* A watch match deferred by Status.EXL or ERL is pending in Cause.WP */
 #define CPU_INTERRUPT_WATCH CPU_INTERRUPT_TGT_INT_1

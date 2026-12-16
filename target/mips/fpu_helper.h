@@ -28,17 +28,15 @@ static inline void restore_flush_mode(CPUMIPSState *env)
                              &env->active_fpu.fp_status);
 }
 
-/* The NaN encoding and ABS/NEG mode in use, which the FCSR can misreport */
+/* The NaN encoding and ABS/NEG mode in use */
 static inline bool mips_fpu_nan2008(CPUMIPSState *env)
 {
-    return !(env->fpu_flags & MIPS_FPU_NAN_LEGACY) &&
-           (env->active_fpu.fcr31 & (1 << FCR31_NAN2008));
+    return env->active_fpu.fcr31 & (1 << FCR31_NAN2008);
 }
 
 static inline bool mips_fpu_abs2008(CPUMIPSState *env)
 {
-    return !(env->fpu_flags & MIPS_FPU_NAN_LEGACY) &&
-           (env->active_fpu.fcr31 & (1 << FCR31_ABS2008));
+    return env->active_fpu.fcr31 & (1 << FCR31_ABS2008);
 }
 
 static inline void restore_snan_bit_mode(CPUMIPSState *env)
@@ -56,7 +54,9 @@ static inline void restore_snan_bit_mode(CPUMIPSState *env)
     set_snan_rule(nan2008 ? float_snan_bit_is_zero : float_snan_bit_is_one,
                   &env->active_fpu.fp_status);
     set_default_nan_mode(!nan2008 && !qnan_prop, &env->active_fpu.fp_status);
-    set_snan_silence_default(qnan_prop, &env->active_fpu.fp_status);
+    set_snan_silence_default(qnan_prop ||
+                             (nan2008 && (env->fpu_flags & MIPS_FPU_XB_2008)),
+                             &env->active_fpu.fp_status);
     /*
      * For MIPS systems that conform to IEEE754-1985, the (inf,zero,nan)
      * case sets InvalidOp and returns the default NaN.

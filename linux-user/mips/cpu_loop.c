@@ -320,14 +320,15 @@ void init_main_thread(CPUState *cs, struct image_info *info)
     if (env->insn_flags & ISA_NANOMIPS32) {
         return;
     }
-    if (env->fpu_flags & MIPS_FPU_NAN_FR) {
-        /* As in the vendor kernels, the FP mode picks the NaN encoding */
+    if (env->fpu_flags & (MIPS_FPU_NAN_FR | MIPS_FPU_XB_2008)) {
+        /*
+         * The vendor kernels do not look at the ELF: XBurst2's FP mode picks
+         * the NaN encoding and XBurst1 starts every process in 2008 mode
+         */
         return;
     }
     if (((info->elf_flags & EF_MIPS_NAN2008) != 0) != mips_fpu_nan2008(env)) {
-        if ((env->active_fpu.fcr31_rw_bitmask &
-              (1 << FCR31_NAN2008)) == 0 ||
-            (env->fpu_flags & MIPS_FPU_NAN_LEGACY)) {
+        if ((env->active_fpu.fcr31_rw_bitmask & (1 << FCR31_NAN2008)) == 0) {
             fprintf(stderr, "ELF binary's NaN mode not supported by CPU\n");
             exit(1);
         }
