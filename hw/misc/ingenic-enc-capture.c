@@ -8,6 +8,7 @@
 
 #include "qemu/osdep.h"
 #include "qemu/error-report.h"
+#include "system/address-spaces.h"
 #include "hw/misc/ingenic-avpu.h"
 #include "hw/misc/ingenic-enc-capture.h"
 
@@ -73,6 +74,24 @@ void ingenic_enc_capture_rec(IngenicEncCapture *c, const char *name,
         capture_write(c->dir, name, c->seq, "rec", nv12,
                       (size_t)width * height * 3 / 2);
     }
+}
+
+void ingenic_enc_capture_mem(IngenicEncCapture *c, const char *name,
+                             const char *ext, uint64_t addr, size_t len)
+{
+    g_autofree uint8_t *buf = NULL;
+
+    if (!ingenic_enc_capture_on(c) || !addr || !len) {
+        return;
+    }
+    buf = g_malloc0(len);
+    if (address_space_read(&address_space_memory, addr,
+                           MEMTXATTRS_UNSPECIFIED, buf, len) != MEMTX_OK) {
+        warn_report("%s: capture: buffer at 0x%" PRIx64 " unreadable",
+                    name, addr);
+        return;
+    }
+    capture_write(c->dir, name, c->seq, ext, buf, len);
 }
 
 void ingenic_enc_capture_pic(GString *info, const IngenicAvpuPic *pic)

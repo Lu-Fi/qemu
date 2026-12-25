@@ -843,6 +843,37 @@ static bool hera_h265(IngenicHeraState *s, IngenicHeraJob *j)
     return type == 1 || type == 2;
 }
 
+/*
+ * With capture on, the per-unit tables the job's EMC registers name, as
+ * hera-<seq>.buf-<reg>.bin: H.265 a 16-byte (0x90028: 4-byte) entry a
+ * 32x32 unit, H.264 a 4-byte (0x90028: 1-byte) entry a macroblock. Taken
+ * when the job starts, before the core reads them.
+ */
+static void hera_capture_bufs(IngenicHeraState *s, const IngenicHeraJob *j)
+{
+    static const struct {
+        uint32_t reg;
+        uint8_t hevc, avc;              /* bytes a unit; 0: not read */
+    } tab[] = {
+        { 0x90018, 16, 0 }, { 0x90024, 16, 0 }, { 0x90028, 4, 1 },
+        { 0x9002c, 16, 0 }, { 0x90030, 0, 4 }, { 0x90034, 16, 0 },
+        { 0x90050, 16, 4 },
+    };
+    uint32_t units = j->h264 ?
+        DIV_ROUND_UP(j->w, 16) * DIV_ROUND_UP(j->h, 16) :
+        DIV_ROUND_UP(j->w, 32) * DIV_ROUND_UP(j->h, 32);
+
+    for (size_t i = 0; i < ARRAY_SIZE(tab); i++) {
+        uint32_t per = j->h264 ? tab[i].avc : tab[i].hevc;
+        g_autofree char *ext = g_strdup_printf("buf-%05x.bin", tab[i].reg);
+
+        if (per && R(tab[i].reg)) {
+            ingenic_enc_capture_mem(&s->capture, "hera", ext, R(tab[i].reg),
+                                    (size_t)units * per);
+        }
+    }
+}
+
 static void hera_encode(IngenicHeraState *s)
 {
     IngenicHeraJob *j = g_new0(IngenicHeraJob, 1);
@@ -872,6 +903,7 @@ static void hera_encode(IngenicHeraState *s)
         hera_send(s);
         return;
     }
+    hera_capture_bufs(s, j);
     if (j->h264) {
         for (int i = 0; i < INGENIC_HERA_CODERS && !j->avc; i++) {
             if (s->coders[i] &&

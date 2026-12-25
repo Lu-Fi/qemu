@@ -66,6 +66,14 @@ void ingenic_enc_capture_rec(IngenicEncCapture *c, const char *name,
                              const uint8_t *nv12, uint32_t width,
                              uint32_t height);
 
+/*
+ * A buffer the job reads, @len bytes at the guest address @addr, to leave
+ * as <name>-<seq>.<ext> with the files ingenic_enc_capture() is about to
+ * write (the comparison of a job's inputs, not only of its registers)
+ */
+void ingenic_enc_capture_mem(IngenicEncCapture *c, const char *name,
+                             const char *ext, uint64_t addr, size_t len);
+
 /* Append an encode's settings, and the nonzero words of @regs */
 void ingenic_enc_capture_pic(GString *info, const IngenicAvpuPic *pic);
 /* Append the intra modes an H.265 picture was coded with */
